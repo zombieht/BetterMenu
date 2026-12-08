@@ -129,7 +129,7 @@ final class BetterMenuSettingsModel: ObservableObject {
     var description: String {
       switch state {
       case .enabled:
-        return "扩展已启用，可正常使用 Finder 右键菜单。"
+        return "在访达中右键单击文件或文件夹，即可使用已启用的菜单项。"
       case .needsManualEnable:
         return "请在“系统设置 > 登录项与扩展”中启用 BetterMenu 扩展。"
       }

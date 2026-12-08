@@ -4,8 +4,8 @@ import SwiftUI
 
 enum SettingsPage: String, CaseIterable, Identifiable {
   case general
-  case permissions
   case fileTypes
+  case permissions
   case about
 
   var id: String { rawValue }
@@ -34,8 +34,8 @@ enum SettingsPage: String, CaseIterable, Identifiable {
 struct BetterMenuSettingsView: View {
   @ObservedObject private var model: BetterMenuSettingsModel
   @State private var selection: SettingsPage? = .general
-  private let sidebarWidth: CGFloat = 210
-  private let detailMinWidth: CGFloat = 540
+  private let sidebarWidth: CGFloat = 184
+  private let detailMinWidth: CGFloat = 566
   private let detailMaxWidth: CGFloat = 920
 
   init(model: BetterMenuSettingsModel) {
@@ -50,13 +50,13 @@ struct BetterMenuSettingsView: View {
       Divider()
       ScrollView {
         selectedPage
-          // 适配忽略安全区后的顶部间距，保持与左侧侧边栏标题对齐
-          .padding(.horizontal, 22)
-          .padding(.top, 52)
-          .padding(.bottom, 18)
+          .padding(.horizontal, 28)
+          .padding(.top, 38)
+          .padding(.bottom, 28)
           .frame(maxWidth: detailMaxWidth, alignment: .leading)
           .frame(maxWidth: .infinity, alignment: .center)
       }
+      .id(selection)
       .scrollIndicators(.automatic)
       .frame(
         minWidth: detailMinWidth,
@@ -65,34 +65,66 @@ struct BetterMenuSettingsView: View {
         alignment: .topLeading
       )
       .scrollContentBackground(.hidden)
-      .background(
-        GlassBackground()
+      .background {
+        Color(nsColor: .windowBackgroundColor)
+          .overlay(Color.secondary.opacity(0.035))
           .gesture(WindowDragGesture())
-      )
+      }
     }
-    .frame(minWidth: sidebarWidth + detailMinWidth + 1, minHeight: 550)
-    // 忽略安全区域，使 GlassBackground 背景能够贴合窗口边缘，解决滚动条右侧出现白边的问题
+    .frame(minWidth: sidebarWidth + detailMinWidth, minHeight: 550)
     .ignoresSafeArea()
     .environmentObject(model)
   }
 
   private var sidebar: some View {
-    ZStack {
-      GlassBackground()
-        .gesture(WindowDragGesture())
+    VStack(alignment: .leading, spacing: 0) {
+      HStack(spacing: 9) {
+        Image("AppLogo")
+          .resizable()
+          .scaledToFit()
+          .frame(width: 38, height: 38)
+          .accessibilityHidden(true)
+        Text("BetterMenu")
+          .font(.system(size: 18, weight: .bold))
+      }
+      .padding(.horizontal, 17)
+      .padding(.top, 40)
+      .padding(.bottom, 18)
 
-      // 顶部留空以避开窗口控制按钮区域。
       List(SettingsPage.allCases, selection: $selection) { page in
         Label(page.title, systemImage: page.systemImage)
-          .font(.body.weight(.regular))
+          .font(.body.weight(selection == page ? .semibold : .regular))
+          .padding(.vertical, 6)
           .tag(page)
       }
       .listStyle(.sidebar)
       .scrollContentBackground(.hidden)
-      .padding(.top, 52)
-      .padding(.horizontal, 10)
-      .padding(.bottom, 10)
+      .padding(.horizontal, 4)
+
+      Divider()
+        .padding(.horizontal, 16)
+      Button {
+        selection = .permissions
+      } label: {
+        HStack(spacing: 8) {
+          Image(
+            systemName: model.extensionStatus.isConfirmed
+              ? "checkmark.circle.fill" : "exclamationmark.circle"
+          )
+          .foregroundStyle(model.extensionStatus.tint)
+          Text(model.extensionStatus.isConfirmed ? "扩展已启用" : "扩展待启用")
+          Spacer()
+          Image(systemName: "chevron.right")
+            .font(.caption2)
+        }
+        .font(.callout)
+        .padding(16)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .help("查看访达扩展状态")
     }
+    .background(.regularMaterial)
   }
 
   @ViewBuilder

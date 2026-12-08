@@ -4,8 +4,8 @@ import SwiftUI
 
 struct PermissionsPage: View {
   var body: some View {
-    VStack(alignment: .leading, spacing: 16) {
-      PageHeader(title: "权限与扩展", subtitle: "")
+    VStack(alignment: .leading, spacing: 20) {
+      PageHeader(title: "权限与扩展", subtitle: "管理访达扩展，并在需要时重新载入右键菜单。")
       PermissionStatusCard()
       FinderRestartCard()
     }
@@ -18,58 +18,33 @@ struct PermissionStatusCard: View {
   var body: some View {
     let status = model.extensionStatus
 
-    GlassSection {
-      VStack(alignment: .leading, spacing: 14) {
-        HStack(alignment: .center, spacing: 16) {
-          SettingsStatusRow(
-            title: "系统扩展权限",
-            message: status.description,
-            badgeTitle: status.badgeTitle,
-            badgeTint: status.tint
-          )
-
-          Button("重新检查") {
-            model.refreshExtensionStatus()
-          }
-          .glassButtonStyle()
-
-          Button("打开扩展设置") {
-            model.openExtensionSettings()
-          }
-          .glassButtonStyle()
-        }
-      }
-    }
-  }
-}
-
-// MARK: - 设置状态行
-
-struct SettingsStatusRow: View {
-  let title: String
-  let message: String
-  let badgeTitle: String
-  let badgeTint: Color
-
-  var body: some View {
-    HStack(alignment: .center, spacing: 12) {
-      VStack(alignment: .leading, spacing: 3) {
-        Text(title)
+    SettingsSection {
+      HStack {
+        SettingsSymbol(name: "puzzlepiece.extension", tint: status.tint)
+        Text("访达扩展")
           .font(.headline)
-        Text(message)
-          .font(.callout)
-          .foregroundStyle(.secondary)
-          .fixedSize(horizontal: false, vertical: true)
+        Spacer()
+        Label(
+          status.badgeTitle,
+          systemImage: status.isConfirmed ? "checkmark.circle" : "exclamationmark.circle"
+        )
+        .font(.callout.weight(.medium))
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .background(status.backgroundTint, in: Capsule())
       }
 
-      Spacer(minLength: 12)
+      Text(status.description)
+        .foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
 
-      Text(badgeTitle)
-        .font(.caption.weight(.semibold))
-        .foregroundStyle(badgeTint)
-        .padding(.horizontal, 9)
-        .padding(.vertical, 5)
-        .background(badgeTint.opacity(0.12), in: Capsule())
+      Divider()
+
+      HStack(spacing: 10) {
+        Button("打开扩展设置", action: model.openExtensionSettings)
+          .buttonStyle(.borderedProminent)
+        Button("重新检查", action: model.refreshExtensionStatus)
+      }
     }
   }
 }
@@ -78,24 +53,13 @@ struct FinderRestartCard: View {
   @EnvironmentObject private var model: BetterMenuSettingsModel
 
   var body: some View {
-    GlassSection {
-      HStack(alignment: .center, spacing: 16) {
-        VStack(alignment: .leading, spacing: 5) {
-          Text("重启访达")
-            .font(.headline)
-          Text("仅刷新 Finder 进程以重新加载右键菜单，不会重启 BetterMenu 应用。")
-            .font(.callout)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-        }
-
+    SettingsSection {
+      HStack(spacing: 12) {
+        SettingsSymbol(name: "arrow.clockwise")
+        SettingsRowHeader(title: "重新载入菜单", subtitle: "如果右键菜单未更新，可重启访达以载入扩展。")
         Spacer()
-
-        Button(model.isRestartingFinder ? "正在重启" : "重启访达") {
-          model.restartFinder()
-        }
-        .disabled(model.isRestartingFinder)
-        .glassButtonStyle(prominent: true)
+        Button(model.isRestartingFinder ? "正在重启…" : "重启访达", action: model.restartFinder)
+          .disabled(model.isRestartingFinder)
       }
     }
   }
@@ -108,60 +72,50 @@ struct AboutPage: View {
   private let projectUrl = URL(string: "https://github.com/zombieht/BetterMenu")
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 16) {
-      PageHeader(title: "关于", subtitle: "BetterMenu 让 Finder 右键功能更加实用、更顺手。")
-
-      GlassSection {
-        HStack(alignment: .center, spacing: 18) {
-          Image("AppLogo")
-            .resizable()
-            .frame(width: 64, height: 64)
-            .shadow(radius: 6, y: 3)
-
-          VStack(alignment: .leading, spacing: 8) {
-            Text("BetterMenu")
-              .font(.title2.weight(.bold))
-            Text("版本 v\(model.appVersion)")
-              .font(.callout.weight(.medium))
-              .foregroundStyle(.secondary)
-          }
-
-          Spacer()
-
-          HStack(spacing: 12) {
-            Button {
-              AppDelegate.shared?.checkForUpdates()
-            } label: {
-              Label("检查更新", systemImage: "arrow.down.circle")
-            }
-            .glassButtonStyle()
-
-            if let projectUrl {
-              Link(destination: projectUrl) {
-                Label("开源主页", systemImage: "arrow.up.right")
-              }
-              .glassButtonStyle(prominent: true)
-            }
+    VStack(alignment: .leading, spacing: 20) {
+      PageHeader(title: "关于", subtitle: "")
+      VStack(spacing: 10) {
+        Image("AppLogo")
+          .resizable()
+          .scaledToFit()
+          .frame(width: 80, height: 80)
+          .accessibilityHidden(true)
+        Text("BetterMenu")
+          .font(.system(size: 28, weight: .bold))
+        Text("访达右键菜单增强工具")
+          .foregroundStyle(.secondary)
+        HStack(spacing: 12) {
+          Text("版本 \(model.appVersion)")
+            .foregroundStyle(.secondary)
+          Button("检查更新") {
+            AppDelegate.shared?.checkForUpdates()
           }
         }
+        .padding(.top, 6)
       }
+      .padding(.vertical, 28)
+      .frame(maxWidth: .infinity)
+      .background(
+        LinearGradient(
+          colors: [.accentColor.opacity(0.13), .accentColor.opacity(0.03)],
+          startPoint: .topLeading, endPoint: .bottomTrailing
+        ), in: RoundedRectangle(cornerRadius: 16)
+      )
 
-      GlassSection {
-        HStack(alignment: .top, spacing: 12) {
-          Image(systemName: "info.circle")
-            .font(.system(size: 16, weight: .semibold))
-            .foregroundStyle(.blue)
-            .padding(.top, 2)
-
-          VStack(alignment: .leading, spacing: 4) {
-            Text("声明")
-              .font(.headline)
-            Text("BetterMenu 是免费开源项目，请在遵守相关法律法规与开源协议的前提下使用。")
-              .font(.callout)
-              .foregroundStyle(.secondary)
-              .fixedSize(horizontal: false, vertical: true)
+      SettingsSection {
+        HStack(spacing: 12) {
+          SettingsSymbol(name: "chevron.left.forwardslash.chevron.right")
+          SettingsRowHeader(title: "开源项目", subtitle: "在 GitHub 查看源码、版本记录和已知问题。")
+          Spacer()
+          if let projectUrl {
+            Link(destination: projectUrl) {
+              Label("开源主页", systemImage: "arrow.up.right")
+            }
           }
         }
+        Divider()
+        SettingsRowHeader(
+          title: "使用声明", subtitle: "BetterMenu 是免费开源项目，请在遵守相关法律法规与开源协议的前提下使用。")
       }
     }
   }

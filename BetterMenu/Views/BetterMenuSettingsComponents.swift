@@ -9,7 +9,8 @@ struct PageHeader: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
       Text(title)
-        .font(.title2.weight(.bold))
+        .font(.system(size: 26, weight: .bold))
+        .accessibilityAddTraits(.isHeader)
       if !subtitle.isEmpty {
         Text(subtitle)
           .font(.callout)
@@ -35,58 +36,34 @@ struct SettingsRowHeader: View {
   }
 }
 
-struct GlassSection<Content: View>: View {
-  var maxHeight: CGFloat? = nil
+struct SettingsSection<Content: View>: View {
   @ViewBuilder var content: Content
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
+    VStack(alignment: .leading, spacing: 14) {
       content
     }
-    .padding(13)
-    .frame(maxWidth: .infinity, maxHeight: maxHeight, alignment: .topLeading)
-    .liquidGlassCard()
-  }
-}
-
-struct GlassBackground: View {
-  var body: some View {
-    LinearGradient(
-      colors: [
-        Color(nsColor: .windowBackgroundColor),
-        Color.blue.opacity(0.07),
-        Color(nsColor: .windowBackgroundColor),
-      ],
-      startPoint: .topLeading,
-      endPoint: .bottomTrailing
-    )
-    .ignoresSafeArea()
-  }
-}
-
-// MARK: - 样式扩展
-
-extension View {
-  @ViewBuilder
-  func liquidGlassCard() -> some View {
-    self
-      .background(
-        Color(nsColor: .controlBackgroundColor),
-        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-      )
-      .overlay {
-        RoundedRectangle(cornerRadius: 10, style: .continuous)
-          .stroke(.quaternary, lineWidth: 1)
-      }
-  }
-
-  @ViewBuilder
-  func glassButtonStyle(prominent: Bool = false) -> some View {
-    if prominent {
-      self.buttonStyle(.borderedProminent)
-    } else {
-      self.buttonStyle(.bordered)
+    .padding(16)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 14))
+    .overlay {
+      RoundedRectangle(cornerRadius: 14)
+        .strokeBorder(.quaternary, lineWidth: 1)
     }
+  }
+}
+
+struct SettingsSymbol: View {
+  let name: String
+  var tint: Color = .accentColor
+
+  var body: some View {
+    Image(systemName: name)
+      .font(.system(size: 16, weight: .medium))
+      .foregroundStyle(tint)
+      .frame(width: 34, height: 34)
+      .background(tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 9))
+      .accessibilityHidden(true)
   }
 }
 

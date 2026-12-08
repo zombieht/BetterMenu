@@ -65,12 +65,24 @@ private struct FileTransferProgressView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
-      Text("发送文件")
-        .font(.headline)
-
-      Text(model.statusText)
-        .font(.callout)
-        .lineLimit(1)
+      HStack(spacing: 12) {
+        SettingsSymbol(name: "doc.on.doc")
+        VStack(alignment: .leading, spacing: 4) {
+          Text("发送文件")
+            .font(.headline)
+          Text(model.statusText)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .help(model.statusText)
+        }
+        Spacer()
+        if let progress = model.progressValue {
+          Text(progress, format: .percent.precision(.fractionLength(0)))
+            .font(.headline.monospacedDigit())
+        }
+      }
 
       if let progressValue = model.progressValue {
         ProgressView(value: progressValue)
@@ -82,6 +94,7 @@ private struct FileTransferProgressView: View {
 
       HStack {
         Text(model.detailText)
+          .monospacedDigit()
           .font(.caption)
           .foregroundStyle(.secondary)
 

@@ -8,31 +8,24 @@ struct GeneralSettingsPage: View {
   @EnvironmentObject private var model: BetterMenuSettingsModel
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 16) {
-      PageHeader(title: "通用设置", subtitle: "")
+    VStack(alignment: .leading, spacing: 20) {
+      PageHeader(title: "通用设置", subtitle: "管理 BetterMenu 的启动方式和访达右键操作。")
 
-      GlassSection {
-        HStack(alignment: .center) {
-          VStack(alignment: .leading, spacing: 4) {
-            Text("开机自启动")
-              .font(.headline)
-            Text("登录 macOS 时自动启动 BetterMenu，在后台持续提供访达右键增强服务。")
-              .font(.callout)
-              .foregroundStyle(.secondary)
-              .fixedSize(horizontal: false, vertical: true)
-          }
+      SettingsSection {
+        HStack(spacing: 12) {
+          SettingsSymbol(name: "power")
+          SettingsRowHeader(title: "登录时启动", subtitle: "登录 macOS 后自动运行 BetterMenu。")
           Spacer()
-          Toggle("", isOn: $model.launchAtLogin)
+          Toggle("登录时启动", isOn: $model.launchAtLogin)
+            .labelsHidden()
             .toggleStyle(.switch)
             .controlSize(.small)
         }
-      }
-
-      GlassSection {
+        Divider()
         DisplayModeSettingsRow()
       }
 
-      GlassSection {
+      SettingsSection {
         QuickAccessSettingsCard()
       }
     }
@@ -45,24 +38,18 @@ struct DisplayModeSettingsRow: View {
   @EnvironmentObject private var model: BetterMenuSettingsModel
 
   var body: some View {
-    HStack(alignment: .center, spacing: 16) {
-      VStack(alignment: .leading, spacing: 4) {
-        Text("显示方式")
-          .font(.headline)
-        Text("选择应用图标在系统中的呈现位置。")
-          .font(.callout)
-          .foregroundStyle(.secondary)
-          .fixedSize(horizontal: false, vertical: true)
-      }
+    HStack(spacing: 12) {
+      SettingsSymbol(name: "menubar.rectangle")
+      SettingsRowHeader(title: "图标位置", subtitle: "选择从哪里打开 BetterMenu。")
       Spacer()
-      Picker("", selection: displayModeBinding) {
+      Picker("图标位置", selection: displayModeBinding) {
         ForEach(BetterMenuDisplayMode.allCases) { mode in
           Text(mode.title).tag(mode)
         }
       }
       .labelsHidden()
       .pickerStyle(.menu)
-      .frame(width: 200)
+      .fixedSize()
     }
   }
 
@@ -84,7 +71,7 @@ struct QuickAccessSettingsCard: View {
       HStack(alignment: .center) {
         SettingsRowHeader(
           title: "右键操作",
-          subtitle: "拖动可调整顺序。"
+          subtitle: "已启用 \(model.actions.filter(\.isEnabled).count) 项，拖动行可调整菜单顺序。"
         )
 
         Spacer(minLength: 16)
@@ -103,8 +90,8 @@ struct QuickAccessSettingsCard: View {
               } : nil
           )
           .listRowBackground(Color.clear)
-          .listRowSeparator(.hidden)
-          .listRowInsets(EdgeInsets(top: 3, leading: 0, bottom: 3, trailing: 0))
+          .listRowSeparator(.visible)
+          .listRowInsets(EdgeInsets())
         }
         .onMove { source, destination in
           model.moveAction(from: source, to: destination)
@@ -113,7 +100,7 @@ struct QuickAccessSettingsCard: View {
       .listStyle(.plain)
       .scrollContentBackground(.hidden)
       .scrollDisabled(true)
-      .frame(height: CGFloat(model.actions.count) * 64)
+      .frame(height: CGFloat(model.actions.count) * 54)
     }
   }
 
@@ -147,7 +134,7 @@ struct QuickAccessSettingsCard: View {
         Label("从磁盘手动选择...", systemImage: "folder")
       }
     } label: {
-      Label("添加软件", systemImage: "plus.circle")
+      Label("添加应用", systemImage: "plus")
         .font(.callout.weight(.medium))
     }
     .menuStyle(.button)
@@ -239,10 +226,13 @@ struct FinderActionSettingsRow: View {
   let isInstalled: Bool
   var onRemove: (() -> Void)? = nil
 
-  @State private var isHovered = false
-
   var body: some View {
     HStack(alignment: .center, spacing: 12) {
+      Image(systemName: "line.3.horizontal")
+        .font(.caption)
+        .foregroundStyle(.tertiary)
+        .accessibilityHidden(true)
+
       ActionIconView(action: action, isInstalled: isInstalled)
 
       VStack(alignment: .leading, spacing: 2) {
@@ -264,52 +254,45 @@ struct FinderActionSettingsRow: View {
           .font(.caption)
           .foregroundStyle(.secondary)
           .lineLimit(1)
+          .help(description)
       }
 
       Spacer(minLength: 12)
 
-      if let onRemove, isHovered {
+      if let onRemove {
         Button(action: onRemove) {
           Image(systemName: "trash")
             .font(.system(size: 12))
-            .foregroundStyle(.red)
+            .foregroundStyle(.secondary)
             .padding(6)
-            .background(Color.red.opacity(0.1), in: Circle())
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .transition(.opacity.combined(with: .scale(scale: 0.8)))
+        .accessibilityLabel("移除\(action.title)")
+        .help("移除此应用")
       }
 
       if action.id == "terminal" && isEnabled {
-        Picker("", selection: $model.terminalType) {
+        Picker("默认终端", selection: $model.terminalType) {
           ForEach(model.installedTerminals) { app in
             Text(app.name).tag(app.id)
           }
         }
         .pickerStyle(.menu)
-        .frame(width: 150)
         .labelsHidden()
+        .fixedSize()
       }
 
-      Toggle("", isOn: $isEnabled)
+      Toggle(action.title, isOn: $isEnabled)
         .labelsHidden()
         .toggleStyle(.switch)
         .controlSize(.small)
 
-      Image(systemName: "line.3.horizontal")
-        .font(.caption)
-        .foregroundStyle(.secondary.opacity(0.55))
     }
-    .frame(height: 46)
-    .padding(.horizontal, 12)
-    .background(
-      Color.secondary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-    )
-    .onHover { hover in
-      withAnimation(.snappy(duration: 0.15)) {
-        isHovered = hover
-      }
-    }
+    .frame(height: 54)
+    .padding(.horizontal, 4)
+    .contentShape(Rectangle())
+    .accessibilityElement(children: .contain)
   }
 
   private var description: String {

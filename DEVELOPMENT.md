@@ -25,7 +25,7 @@ BetterMenu/
     BetterMenuGeneralSettingsViews.swift    # 通用设置与右键快捷操作页面
     BetterMenuFileTypeSettingsViews.swift   # 新建文件类型、后缀标签与菜单预览
     BetterMenuPermissionAboutViews.swift    # 权限、Finder 重启与关于页面
-    BetterMenuSettingsComponents.swift      # 设置页共享 UI 组件与流式布局
+    BetterMenuSettingsComponents.swift      # 设置分组、状态图标、页面标题与后缀流式布局
   Services/
     AppleScriptPathArgument.swift  # AppleScript 文件路径安全编码，防止路径改变脚本语法
     ExternalAppLauncher.swift      # 终端、VS Code 等外部应用一键拉起服务
