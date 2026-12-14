@@ -13,6 +13,7 @@ struct PermissionsPage: View {
 }
 
 struct PermissionStatusCard: View {
+  @State private var lastCheck: Date?
   @EnvironmentObject private var model: BetterMenuSettingsModel
 
   var body: some View {
@@ -34,16 +35,35 @@ struct PermissionStatusCard: View {
         .background(status.backgroundTint, in: Capsule())
       }
 
-      Text(status.description)
-        .foregroundStyle(.secondary)
-        .fixedSize(horizontal: false, vertical: true)
+      if status.isConfirmed {
+        Text(status.description)
+          .foregroundStyle(.secondary)
+      } else {
+        VStack(alignment: .leading, spacing: 9) {
+          Label("打开系统设置中的「登录项与扩展」。", systemImage: "1.circle")
+          Label("找到「访达」扩展，打开 BetterMenu。", systemImage: "2.circle")
+          Label("返回这里确认状态，再到访达中右键试用。", systemImage: "3.circle")
+        }
+      }
 
       Divider()
-
       HStack(spacing: 10) {
-        Button("打开扩展设置", action: model.openExtensionSettings)
-          .buttonStyle(.borderedProminent)
-        Button("重新检查", action: model.refreshExtensionStatus)
+        if status.isConfirmed {
+          Button("打开扩展设置", action: model.openExtensionSettings)
+        } else {
+          Button("打开扩展设置", action: model.openExtensionSettings)
+            .buttonStyle(.borderedProminent)
+        }
+        Button("重新检查") {
+          model.refreshExtensionStatus()
+          lastCheck = Date()
+        }
+        if let lastCheck {
+          Spacer()
+          Text("已检查 \(lastCheck.formatted(date: .omitted, time: .standard))")
+            .font(.callout.monospacedDigit())
+            .foregroundStyle(.secondary)
+        }
       }
     }
   }

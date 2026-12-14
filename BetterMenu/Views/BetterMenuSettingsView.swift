@@ -33,13 +33,16 @@ enum SettingsPage: String, CaseIterable, Identifiable {
 
 struct BetterMenuSettingsView: View {
   @ObservedObject private var model: BetterMenuSettingsModel
-  @State private var selection: SettingsPage? = .general
+  @State private var selection: SettingsPage?
+  @State private var wideFileTypes = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   private let sidebarWidth: CGFloat = 184
   private let detailMinWidth: CGFloat = 566
   private let detailMaxWidth: CGFloat = 920
 
   init(model: BetterMenuSettingsModel) {
     _model = ObservedObject(wrappedValue: model)
+    _selection = State(initialValue: model.extensionStatus.isConfirmed ? .general : .permissions)
   }
 
   var body: some View {
@@ -56,7 +59,31 @@ struct BetterMenuSettingsView: View {
           .frame(maxWidth: detailMaxWidth, alignment: .leading)
           .frame(maxWidth: .infinity, alignment: .center)
       }
+      .frame(minWidth: 0, maxWidth: .infinity)
       .id(selection)
+      .transition(.opacity)
+      .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selection)
+      .safeAreaInset(edge: .bottom) {
+        if let removal = model.removal {
+          HStack(spacing: 14) {
+            Text("已移除「\(removal.title)」").lineLimit(1)
+            Button("撤销") {
+              removal.restore()
+              model.removal = nil
+            }
+            .buttonStyle(.link)
+          }
+          .padding(.horizontal, 16)
+          .padding(.vertical, 10)
+          .background(.regularMaterial, in: Capsule())
+          .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
+          .padding(.bottom, 12)
+          .task(id: removal.id) {
+            try? await Task.sleep(for: .seconds(6))
+            if !Task.isCancelled, model.removal?.id == removal.id { model.removal = nil }
+          }
+        }
+      }
       .scrollIndicators(.automatic)
       .frame(
         minWidth: detailMinWidth,
@@ -72,8 +99,22 @@ struct BetterMenuSettingsView: View {
       }
     }
     .frame(minWidth: sidebarWidth + detailMinWidth, minHeight: 550)
+    .onGeometryChange(for: Bool.self) { geometry in
+      // 以窗口可用宽度为准，避免双栏自身的最小宽度阻止布局收起。
+      geometry.size.width - sidebarWidth - 56 >= 648
+    } action: {
+      wideFileTypes = $0
+    }
     .ignoresSafeArea()
     .environmentObject(model)
+    .background {
+      ForEach(Array(SettingsPage.allCases.enumerated()), id: \.offset) { index, page in
+        Button(page.title) { selection = page }
+          .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
+          .opacity(0)
+          .accessibilityHidden(true)
+      }
+    }
   }
 
   private var sidebar: some View {
@@ -135,7 +176,7 @@ struct BetterMenuSettingsView: View {
     case .permissions:
       PermissionsPage()
     case .fileTypes:
-      FileTypesPage()
+      FileTypesPage(wide: wideFileTypes)
     case .about:
       AboutPage()
     }

@@ -165,6 +165,13 @@ final class BetterMenuSettingsModel: ObservableObject {
     }
   }
 
+  struct Removal: Identifiable {
+    let id = UUID()
+    let title: String
+    let restore: () -> Void
+  }
+
+  @Published var removal: Removal?
   @Published private(set) var extensionStatus = ExtensionStatus(isConfirmed: false)
   @Published private(set) var isRestartingFinder = false
 
@@ -350,19 +357,41 @@ final class BetterMenuSettingsModel: ObservableObject {
     reconcileMenuOrder()
   }
 
-  func addCustomExtension(_ value: String) -> Bool {
-    let normalized = normalizeExtension(value)
-    if let rejection = customExtensionRejectionReason(for: normalized) {
-      showAlert(title: rejection.title, message: rejection.message)
-      return false
+  func customExtensionError(_ value: String) -> String? {
+    let suffix = normalizedExtension(value)
+    guard !suffix.isEmpty else { return "请输入文件后缀。" }
+    guard suffix.count <= 24 else { return "后缀最多可输入 24 个字符。" }
+    let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789_-+")
+    guard
+      suffix.split(separator: ".", omittingEmptySubsequences: false).allSatisfy({
+        !$0.isEmpty && $0.unicodeScalars.allSatisfy(allowed.contains)
+      })
+    else { return "请使用英文字母、数字、短横线、下划线或加号，可用点分隔。" }
+    if let type = betterMenuFileTypes.first(where: { $0.pathExtension == suffix }) {
+      return "已内置 .\(suffix)，请在常用文件中选择 \(type.title)。"
     }
+    return customExtensions.contains(suffix) ? ".\(suffix) 已添加。" : nil
+  }
 
-    customExtensions.append(normalized)
+  func addCustomExtension(_ value: String) -> Bool {
+    guard customExtensionError(value) == nil else { return false }
+    customExtensions.append(normalizedExtension(value))
     return true
   }
 
   func removeCustomExtension(_ value: String) {
-    customExtensions.removeAll { $0 == value }
+    let id = BetterMenuShared.customMenuId(for: value)
+    guard let index = customExtensions.firstIndex(of: value),
+      let position = menuOrder.firstIndex(of: id)
+    else { return }
+    customExtensions.remove(at: index)
+    removal = Removal(title: ".\(value)") { [weak self] in
+      guard let self, !customExtensions.contains(value) else { return }
+      customExtensions.insert(value, at: min(index, customExtensions.count))
+      var order = menuOrder.filter { $0 != id }
+      order.insert(id, at: min(position, order.count))
+      menuOrder = order
+    }
   }
 
   /// 在设置界面的菜单预览列表中进行拖拽排序时，更新完整的菜单排布顺序
@@ -498,7 +527,12 @@ final class BetterMenuSettingsModel: ObservableObject {
 
   /// 移除一个编辑器的 FinderAction
   func removeEditorAction(id: String) {
-    actions.removeAll { $0.id == id }
+    guard let index = actions.firstIndex(where: { $0.id == id }) else { return }
+    let action = actions.remove(at: index)
+    removal = Removal(title: action.title) { [weak self] in
+      guard let self, !actions.contains(where: { $0.id == id }) else { return }
+      actions.insert(action, at: min(index, actions.count))
+    }
   }
 
   /// 在外部编辑器中打开目录
@@ -675,42 +709,9 @@ final class BetterMenuSettingsModel: ObservableObject {
     return alert.runModal() == .alertFirstButtonReturn
   }
 
-  private func normalizeExtension(_ value: String) -> String {
-    var normalized = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    while normalized.hasPrefix(".") {
-      normalized.removeFirst()
-    }
-    let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789_-+")
-    normalized = String(normalized.unicodeScalars.filter { allowed.contains($0) })
-    return String(normalized.prefix(24))
-  }
-
-  private func customExtensionRejectionReason(for normalized: String) -> UserFacingAlert? {
-    if normalized.isEmpty {
-      return UserFacingAlert(
-        title: "无法添加后缀",
-        message: "请输入文件后缀，例如 yaml 或 .log。",
-        style: .informational
-      )
-    }
-
-    if betterMenuFileTypes.contains(where: { $0.pathExtension == normalized }) {
-      return UserFacingAlert(
-        title: "后缀已存在",
-        message: ".\(normalized) 已在内置文件类型中。",
-        style: .informational
-      )
-    }
-
-    if customExtensions.contains(normalized) {
-      return UserFacingAlert(
-        title: "后缀已存在",
-        message: ".\(normalized) 已经添加。",
-        style: .informational
-      )
-    }
-
-    return nil
+  private func normalizedExtension(_ value: String) -> String {
+    let suffix = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    return suffix.hasPrefix(".") ? String(suffix.dropFirst()) : suffix
   }
 
   /// 节流写入共享设置，合并 300ms 内的多次调用为一次实际磁盘写入，
@@ -798,7 +799,7 @@ final class BetterMenuSettingsModel: ObservableObject {
 
   private func menuItem(for id: String) -> MenuPreviewItem? {
     if let builtIn = betterMenuFileTypes.first(where: { $0.id == id }) {
-      return MenuPreviewItem(id: id, title: builtIn.menuTitle)
+      return MenuPreviewItem(id: id, title: builtIn.title)
     }
 
     guard let fileExtension = BetterMenuShared.customExtension(fromMenuId: id) else { return nil }

@@ -64,6 +64,9 @@ struct DisplayModeSettingsRow: View {
 // MARK: - 右键快捷操作设置
 
 struct QuickAccessSettingsCard: View {
+  @State private var selectedAction: String?
+  @State private var dropTarget: String?
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @EnvironmentObject private var model: BetterMenuSettingsModel
 
   var body: some View {
@@ -71,14 +74,14 @@ struct QuickAccessSettingsCard: View {
       HStack(alignment: .center) {
         SettingsRowHeader(
           title: "右键操作",
-          subtitle: "已启用 \(model.actions.filter(\.isEnabled).count) 项，拖动行可调整菜单顺序。"
+          subtitle: "已启用 \(model.actions.filter(\.isEnabled).count) 项，拖动或选中后按 ⌥↑ / ⌥↓ 排序。"
         )
 
         Spacer(minLength: 16)
         addActionMenu
       }
 
-      List {
+      VStack(spacing: 0) {
         ForEach(model.actions) { action in
           FinderActionSettingsRow(
             action: action,
@@ -89,18 +92,18 @@ struct QuickAccessSettingsCard: View {
                 model.removeEditorAction(id: action.id)
               } : nil
           )
-          .listRowBackground(Color.clear)
-          .listRowSeparator(.visible)
-          .listRowInsets(EdgeInsets())
-        }
-        .onMove { source, destination in
-          model.moveAction(from: source, to: destination)
+          .modifier(
+            ReorderRow(
+              id: action.id, ids: model.actions.map(\.id), rowHeight: 54,
+              target: $dropTarget, move: model.moveAction, selection: $selectedAction)
+          )
+          .overlay(alignment: .bottom) {
+            if action.id != model.actions.last?.id { Divider().padding(.leading, 64) }
+          }
         }
       }
-      .listStyle(.plain)
-      .scrollContentBackground(.hidden)
-      .scrollDisabled(true)
-      .frame(height: CGFloat(model.actions.count) * 54)
+      .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: model.actions.map(\.id))
+
     }
   }
 
@@ -183,7 +186,9 @@ struct ActionIconView: View {
       Image(systemName: action.iconName)
         .font(.system(size: 15, weight: .regular))
         .symbolRenderingMode(.monochrome)
-        .foregroundStyle(isInstalled ? .primary : .secondary)
+        .foregroundStyle(
+          action.id == "terminal" ? Color.indigo : action.id == "copyPath" ? .teal : .blue
+        )
         .frame(width: 24, height: 30)
     } else if let image = getAppIcon(for: action.id) {
       Image(nsImage: image)
@@ -225,21 +230,19 @@ struct FinderActionSettingsRow: View {
   @Binding var isEnabled: Bool
   let isInstalled: Bool
   var onRemove: (() -> Void)? = nil
+  @State private var hovered = false
 
   var body: some View {
     HStack(alignment: .center, spacing: 12) {
-      Image(systemName: "line.3.horizontal")
-        .font(.caption)
-        .foregroundStyle(.tertiary)
-        .accessibilityHidden(true)
-
+      ReorderHandle()
       ActionIconView(action: action, isInstalled: isInstalled)
+        .opacity(isEnabled ? 1 : 0.5)
 
       VStack(alignment: .leading, spacing: 2) {
         HStack(spacing: 6) {
           Text(action.title)
             .font(.callout.weight(.medium))
-            .foregroundStyle(isInstalled ? .primary : .secondary)
+            .foregroundStyle(isInstalled && isEnabled ? .primary : .secondary)
             .lineLimit(1)
           if !isInstalled {
             Text("未检测到")
@@ -292,6 +295,10 @@ struct FinderActionSettingsRow: View {
     .frame(height: 54)
     .padding(.horizontal, 4)
     .contentShape(Rectangle())
+    .background(
+      hovered ? Color.accentColor.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 8)
+    )
+    .onHover { hovered = $0 }
     .accessibilityElement(children: .contain)
   }
 

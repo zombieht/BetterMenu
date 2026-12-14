@@ -4,18 +4,34 @@ import SwiftUI
 // MARK: - 新建文件类型页面
 
 struct FileTypesPage: View {
+  let wide: Bool
+
   var body: some View {
+    let layout =
+      wide
+      ? AnyLayout(HStackLayout(alignment: .top, spacing: 18))
+      : AnyLayout(VStackLayout(alignment: .leading, spacing: 18))
     VStack(alignment: .leading, spacing: 20) {
-      PageHeader(title: "新建文件类型", subtitle: "选择在访达右键菜单中可以直接创建的文件。")
-      FileTypesCard()
-      MenuPreviewCard()
+      PageHeader(title: "新建文件类型", subtitle: "选择要显示的格式，拖动预览中的项目即可调整访达菜单顺序。")
+      layout {
+        FileTypesCard()
+          .frame(minWidth: wide ? 344 : nil, maxWidth: .infinity)
+        MenuPreviewCard()
+          .frame(maxWidth: wide ? 290 : .infinity)
+      }
     }
+
   }
 }
 
 struct FileTypesCard: View {
   @EnvironmentObject private var model: BetterMenuSettingsModel
   @State private var customExtension = ""
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  private var validationMessage: String? {
+    customExtension.isEmpty ? nil : model.customExtensionError(customExtension)
+  }
 
   var body: some View {
     SettingsSection {
@@ -32,8 +48,7 @@ struct FileTypesCard: View {
         .fixedSize()
       }
 
-      LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8)
-      {
+      LazyVGrid(columns: [GridItem(.adaptive(minimum: 148), spacing: 8)], spacing: 8) {
         ForEach(betterMenuFileTypes) { type in
           FileTypeGridItem(
             type: type,
@@ -47,17 +62,22 @@ struct FileTypesCard: View {
 
       Divider()
 
-      HStack(spacing: 10) {
-        Text("自定义后缀")
-          .font(.headline)
-        Spacer()
-        TextField("扩展名，如 js", text: $customExtension)
+      Text("自定义后缀")
+        .font(.headline)
+      HStack(spacing: 8) {
+        TextField("例如 js、yaml 或 tar.gz", text: $customExtension)
           .textFieldStyle(.roundedBorder)
-          .frame(maxWidth: 180)
           .onSubmit(addCustomExtension)
           .accessibilityLabel("自定义文件扩展名")
         Button("添加", action: addCustomExtension)
-          .disabled(customExtension.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+          .buttonStyle(.borderedProminent)
+          .disabled(customExtension.isEmpty || validationMessage != nil)
+      }
+      if let validationMessage {
+        Label(validationMessage, systemImage: "exclamationmark.circle")
+          .foregroundStyle(.secondary)
+          .font(.callout)
+          .fixedSize(horizontal: false, vertical: true)
       }
 
       if !model.customExtensions.isEmpty {
@@ -70,6 +90,7 @@ struct FileTypesCard: View {
         }
       }
     }
+    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: model.customExtensions)
   }
 
   private func addCustomExtension() {
@@ -85,6 +106,8 @@ struct FileTypesCard: View {
 struct FileTypeGridItem: View {
   let type: FileDefinition
   @Binding var isEnabled: Bool
+  @State private var hovered = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     Toggle(isOn: $isEnabled) {
@@ -110,7 +133,13 @@ struct FileTypeGridItem: View {
         isEnabled ? Color.accentColor.opacity(0.08) : Color.secondary.opacity(0.05),
         in: RoundedRectangle(cornerRadius: 8)
       )
+      .overlay {
+        RoundedRectangle(cornerRadius: 8)
+          .strokeBorder(Color.accentColor.opacity(hovered ? 0.65 : isEnabled ? 0.24 : 0))
+      }
       .contentShape(Rectangle())
+      .onHover { hovered = $0 }
+      .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isEnabled)
     }
     .toggleStyle(.button)
     .buttonStyle(.plain)
@@ -165,90 +194,148 @@ struct CustomExtensionTag: View {
 
 struct MenuPreviewCard: View {
   @EnvironmentObject private var model: BetterMenuSettingsModel
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var selection: String?
+  @State private var highlighted: String?
+  @State private var hovered: String?
+  @State private var dropTarget: String?
 
   var body: some View {
-    SettingsSection {
-      VStack(alignment: .leading, spacing: 14) {
-        VStack(alignment: .leading, spacing: 6) {
-          Text("菜单预览与排序")
-            .font(.headline)
-          Text("已启用 \(model.menuPreviewItems.count) 项，拖动行可调整新建文件的显示顺序。")
-            .font(.callout)
+    let items = model.menuPreviewItems
+    let ids = items.map(\.id)
+    VStack(alignment: .leading, spacing: 14) {
+      HStack {
+        Text("菜单预览")
+          .font(.headline)
+        Text("\(items.count) 项")
+          .foregroundStyle(.secondary)
+        Spacer()
+        Menu {
+          Menu {
+            if items.isEmpty {
+              Text("未启用新建文件类型")
+            }
+            ForEach(items) { item in
+              Button {
+                selection = item.id
+                highlighted = item.id
+              } label: {
+                Label {
+                  Text(item.title)
+                } icon: {
+                  FileTypeIconView(fileTypeId: item.id)
+                }
+              }
+            }
+          } label: {
+            Label("新建文件", systemImage: "doc.badge.plus")
+          }
+        } label: {
+          Label("试用菜单", systemImage: "cursorarrow.click")
+        }
+        .fixedSize()
+        .help("展开原生子菜单，点选文件类型可在预览中定位")
+      }
+
+      VStack(spacing: 4) {
+        HStack(spacing: 8) {
+          Image(systemName: "doc.badge.plus")
+          Text("新建文件")
+            .fontWeight(.medium)
+          Spacer()
+          Image(systemName: "chevron.right")
+            .font(.caption)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 30)
+        .foregroundStyle(.white)
+        .background(
+          Color(nsColor: .selectedContentBackgroundColor), in: RoundedRectangle(cornerRadius: 7))
+
+        if items.isEmpty {
+          Text("未启用新建文件类型")
             .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-        }
-
-        if model.menuPreviewItems.isEmpty {
-          emptyPreview
+            .frame(maxWidth: .infinity, minHeight: 42)
         } else {
-          previewList
+          ScrollViewReader { proxy in
+            ScrollView {
+              VStack(spacing: 0) {
+                ForEach(items) { item in
+                  HStack(spacing: 8) {
+                    FileTypeIconView(fileTypeId: item.id)
+                      .frame(
+                        width: BetterMenuShared.menuIconSize.width,
+                        height: BetterMenuShared.menuIconSize.height)
+                    Text(item.title)
+                      .lineLimit(1)
+                      .truncationMode(.middle)
+                    Spacer(minLength: 2)
+                    ReorderHandle()
+                  }
+                  .padding(.horizontal, 9)
+                  .frame(height: 32)
+                  .background(
+                    Color.accentColor.opacity(
+                      highlighted == item.id ? 0.3 : hovered == item.id ? 0.13 : 0),
+                    in: RoundedRectangle(cornerRadius: 6)
+                  )
+                  .contentShape(Rectangle())
+                  .onHover { inside in
+                    if inside { hovered = item.id } else if hovered == item.id { hovered = nil }
+                  }
+                  .help(item.title)
+                  .modifier(
+                    ReorderRow(
+                      id: item.id, ids: ids, rowHeight: 32, target: $dropTarget,
+                      move: model.moveMenuPreviewItem, selection: $selection)
+                  )
+                  .id(item.id)
+                }
+              }
+            }
+            .frame(height: CGFloat(min(items.count, 10)) * 32)
+            .onChange(of: selection) {
+              if let selection { proxy.scrollTo(selection) }
+            }
+            .onChange(of: ids) {
+              if let selection, ids.contains(selection) { proxy.scrollTo(selection) }
+            }
+            .task(id: highlighted) {
+              guard let highlighted else { return }
+              await Task.yield()
+              proxy.scrollTo(highlighted, anchor: .center)
+              try? await Task.sleep(for: .milliseconds(1100))
+              if !Task.isCancelled { self.highlighted = nil }
+            }
+          }
         }
       }
-    }
-  }
-
-  private var emptyPreview: some View {
-    HStack {
-      Spacer()
-      VStack(spacing: 8) {
-        Image(systemName: "doc.badge.plus")
-          .font(.system(size: 24))
-          .foregroundStyle(.secondary)
-        Text("选择上方的文件类型，或添加自定义后缀。")
-          .font(.callout)
-          .foregroundStyle(.secondary)
+      .padding(6)
+      .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 13))
+      .overlay {
+        RoundedRectangle(cornerRadius: 13).strokeBorder(.primary.opacity(0.12))
       }
-      Spacer()
+      .shadow(color: .black.opacity(0.13), radius: 10, y: 4)
+
+      Label(
+        items.isEmpty ? "选择文件类型或添加后缀" : "选中一行后按 ⌥↑ / ⌥↓ 排序",
+        systemImage: items.isEmpty ? "plus.circle" : "keyboard"
+      )
+      .font(.callout)
+      .foregroundStyle(.secondary)
     }
-    .frame(minHeight: 88)
-  }
-
-  private var previewList: some View {
-    List {
-      ForEach(model.menuPreviewItems) { item in
-        PreviewMenuRow(item: item)
-          .listRowBackground(Color.clear)
-          .listRowSeparator(.visible)
-          .listRowInsets(EdgeInsets())
-      }
-      .onMove { source, destination in
-        model.moveMenuPreviewItem(from: source, to: destination)
-      }
+    .padding(14)
+    .background(
+      LinearGradient(
+        colors: [.accentColor.opacity(0.12), .secondary.opacity(0.055)],
+        startPoint: .topLeading, endPoint: .bottomTrailing),
+      in: RoundedRectangle(cornerRadius: 16)
+    )
+    .onChange(of: ids) { before, after in
+      if let selection, !after.contains(selection) { self.selection = nil }
+      highlighted = after.first { !before.contains($0) }
     }
-    .listStyle(.plain)
-    .scrollContentBackground(.hidden)
-    .background(Color.clear)
-    .scrollDisabled(true)
-    .frame(height: CGFloat(model.menuPreviewItems.count) * 36)
-  }
-}
-
-struct PreviewMenuRow: View {
-  let item: MenuPreviewItem
-
-  var body: some View {
-    HStack(spacing: 12) {
-      Image(systemName: "line.3.horizontal")
-        .font(.caption)
-        .foregroundStyle(.tertiary)
-        .accessibilityHidden(true)
-      FileTypeIconView(fileTypeId: item.id)
-        .frame(
-          width: BetterMenuShared.menuIconSize.width,
-          height: BetterMenuShared.menuIconSize.height
-        )
-
-      Text(item.title)
-        .font(.callout)
-        .lineLimit(1)
-        .foregroundStyle(.primary)
-
-      Spacer()
-
-    }
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .frame(height: 36)
-    .padding(.horizontal, 14)
-    .contentShape(Rectangle())
+    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: ids)
+    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: highlighted)
   }
 }

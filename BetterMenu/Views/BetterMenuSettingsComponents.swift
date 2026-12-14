@@ -37,6 +37,7 @@ struct SettingsRowHeader: View {
 }
 
 struct SettingsSection<Content: View>: View {
+  @Environment(\.colorScheme) private var scheme
   @ViewBuilder var content: Content
 
   var body: some View {
@@ -45,7 +46,10 @@ struct SettingsSection<Content: View>: View {
     }
     .padding(16)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 14))
+    .background(
+      scheme == .dark ? Color.white.opacity(0.055) : Color(nsColor: .controlBackgroundColor),
+      in: RoundedRectangle(cornerRadius: 14)
+    )
     .overlay {
       RoundedRectangle(cornerRadius: 14)
         .strokeBorder(.quaternary, lineWidth: 1)
@@ -119,5 +123,95 @@ struct FlowLayout: Layout {
       }
       size = CGSize(width: max(0, width - spacing), height: currentY + lineHeight)
     }
+  }
+}
+
+// MARK: - 列表排序
+
+struct ReorderHandle: View {
+  var body: some View {
+    Image(systemName: "line.3.horizontal")
+      .font(.system(size: 12, weight: .medium))
+      .foregroundStyle(.secondary)
+      .frame(width: 18, height: 24)
+      .contentShape(Rectangle())
+      .onHover { inside in
+        if inside { NSCursor.openHand.set() } else { NSCursor.arrow.set() }
+      }
+      .accessibilityHidden(true)
+  }
+}
+
+struct ReorderRow: ViewModifier {
+  let id: String
+  let ids: [String]
+  let rowHeight: CGFloat
+  @Binding var target: String?
+  let move: (IndexSet, Int) -> Void
+  @GestureState private var dragging = false
+
+  private func destination(from index: Int, translation: CGFloat) -> Int {
+    let offset = Int((translation / rowHeight).rounded())
+    return min(ids.count - 1, max(0, index + offset))
+  }
+
+  @Binding var selection: String?
+  @FocusState private var focused: Bool
+
+  func body(content: Content) -> some View {
+    content
+      .contentShape(Rectangle())
+      .background(
+        Color.accentColor.opacity(selection == id ? 0.19 : 0),
+        in: RoundedRectangle(cornerRadius: 7)
+      )
+      .overlay {
+        if target == id {
+          RoundedRectangle(cornerRadius: 7).strokeBorder(Color.accentColor, lineWidth: 2)
+            .allowsHitTesting(false)
+        }
+      }
+      .focusable()
+      .focused($focused)
+      .onTapGesture {
+        focused = true
+        selection = id
+      }
+      .onChange(of: focused) { if focused { selection = id } }
+      .onChange(of: selection) { if selection == id { focused = true } }
+      .onKeyPress(keys: [.upArrow, .downArrow]) { press in
+        guard let index = ids.firstIndex(of: id) else { return .ignored }
+        let next = index + (press.key == .upArrow ? -1 : 1)
+        if ids.indices.contains(next) {
+          if press.modifiers.contains(.option) {
+            move(IndexSet(integer: index), next > index ? next + 1 : next)
+          } else {
+            selection = ids[next]
+          }
+        }
+        return .handled
+      }
+      .gesture(
+        DragGesture(minimumDistance: 3, coordinateSpace: .global)
+          .updating($dragging) { _, active, _ in active = true }
+          .onChanged { value in
+            guard let index = ids.firstIndex(of: id) else { return }
+            target = ids[destination(from: index, translation: value.translation.height)]
+            NSCursor.closedHand.set()
+          }
+          .onEnded { value in
+            guard let index = ids.firstIndex(of: id) else { return }
+            let next = destination(from: index, translation: value.translation.height)
+            guard index != next else { return }
+            selection = id
+            move(IndexSet(integer: index), next > index ? next + 1 : next)
+          }
+      )
+      .onChange(of: dragging) {
+        if !dragging {
+          target = nil
+          NSCursor.arrow.set()
+        }
+      }
   }
 }

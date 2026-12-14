@@ -30,6 +30,19 @@ final class BetterMenuCoreServiceTests: XCTestCase {
     XCTAssertEqual(try String(contentsOf: firstUrl, encoding: .utf8), "initial contents\n")
   }
 
+  func testFileCreatorPreservesCompoundExtension() throws {
+    let directory = try makeTemporaryDirectory()
+    let definition = FileDefinition(
+      id: BetterMenuShared.customMenuId(for: "tar.gz"),
+      title: "新建 TAR.GZ 文件", menuTitle: "新建 TAR.GZ 文件",
+      baseName: "归档", pathExtension: "tar.gz", enabledByDefault: false)
+    for name in ["归档.tar.gz", "归档 2.tar.gz"] {
+      let file = try FileCreator.createFile(
+        from: definition, at: directory, bundle: Bundle(for: Self.self))
+      XCTAssertEqual(file.lastPathComponent, name)
+    }
+  }
+
   func testFileCreatorAppliesExecutablePermission() throws {
     let directoryUrl = try makeTemporaryDirectory()
     let definition = FileDefinition(

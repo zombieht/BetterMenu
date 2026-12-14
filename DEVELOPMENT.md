@@ -58,6 +58,12 @@ BetterMenuTests/
 
 共享数据模型 `FileDefinition`、`FinderAction` 和键名统一在 `BetterMenuShared.swift` 中管理。新增需要两个 Target 同时读取的数据定义时，必须直接归入共享层，禁止在调用方重复定义常量或硬编码字面量。自定义菜单 ID 只能通过 `BetterMenuShared.customMenuId(for:)` 与 `customExtension(fromMenuId:)` 构造与解析，菜单图标尺寸统一取 `BetterMenuShared.menuIconSize`（图标缓存按此尺寸预渲染，两侧取值不一致会导致缓存图标被系统再次缩放而模糊）。
 
+### 设置页与访达菜单预览
+
+文件类型页按设置窗口可用宽度切换双栏与上下布局。预览和「试用菜单」共用 `menuPreviewItems`，内置类型使用与 Finder Sync 一致的 `FileDefinition.title`。试选仅定位预览行。拖动及键盘排序共用 `ReorderRow`，通过模型的移动方法更新顺序。
+
+自定义后缀统一去除首尾空白和一个前导点，转换为小写，最长 24 个字符。各段允许英文字母、数字、下划线、短横线与加号，点号分隔的各段均须非空。输入提示和实际提交共用校验逻辑。移除操作保留最近一项的恢复信息，撤销时按原位置插回，避免覆盖其余设置。
+
 ### Finder 扩展监视目录
 
 Finder Sync 的监视目录包括用户主目录、iCloud 目录、`/Volumes` 和各个已挂载的可见非系统根卷。卷根目录必须单独登记到 `directoryURLs`，不能仅依赖 `/Volumes` 父目录跨文件系统覆盖。扩展订阅 `NSWorkspace` 的挂载、卸载和卷重命名通知，发生变化后重新计算监视集合，使启动前已连接和运行中插入的移动硬盘、U 盘及网络共享卷均能显示右键菜单。
