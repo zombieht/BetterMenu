@@ -86,7 +86,7 @@ final class FileTransferService {
     // 已有传输任务时把新窗口阶梯式错开，避免多个进度窗口完全重叠。
     progressWindowController.show(cascadeIndex: cascadeIndex)
 
-    let task = Task { [weak self] in
+    let task = Task { [weak self, progressModel] in
       let result = await Task.detached(priority: .userInitiated) {
         let standardizedDestinationUrl = destinationUrl.standardizedFileURL
         guard

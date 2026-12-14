@@ -450,7 +450,8 @@ struct SharedSettingsPayload {
 }
 
 /// 统一从共享 plist 读取并序列化当前配置。
-func readSharedSettings() -> SharedSettingsPayload {
+func readSharedSettings(from url: URL = BetterMenuShared.sharedSettingsUrl) -> SharedSettingsPayload
+{
   let emptyPayload = SharedSettingsPayload(
     enabledFileTypes: nil,
     customExtensions: nil,
@@ -461,7 +462,6 @@ func readSharedSettings() -> SharedSettingsPayload {
     actions: nil
   )
 
-  let url = BetterMenuShared.sharedSettingsUrl
   guard
     let data = try? Data(contentsOf: url),
     let payload = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)

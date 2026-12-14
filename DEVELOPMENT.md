@@ -47,6 +47,7 @@ BetterMenuFinderSync/
 BetterMenuTests/
   BetterMenuSecurityTests.swift  # 一次性请求、URL 路由、AppleScript 路径与设置迁移测试
   BetterMenuCoreServiceTests.swift  # 文件创建、复制进度、取消与路径边界测试
+  BetterMenuSettingsTests.swift  # 设置落盘、排序与撤销回归测试
 ```
 
 ### 共享配置机制
@@ -58,11 +59,13 @@ BetterMenuTests/
 
 共享数据模型 `FileDefinition`、`FinderAction` 和键名统一在 `BetterMenuShared.swift` 中管理。新增需要两个 Target 同时读取的数据定义时，必须直接归入共享层，禁止在调用方重复定义常量或硬编码字面量。自定义菜单 ID 只能通过 `BetterMenuShared.customMenuId(for:)` 与 `customExtension(fromMenuId:)` 构造与解析，菜单图标尺寸统一取 `BetterMenuShared.menuIconSize`（图标缓存按此尺寸预渲染，两侧取值不一致会导致缓存图标被系统再次缩放而模糊）。
 
+设置模型将 300 毫秒内的连续修改合并写入共享配置。主应用正常退出时，`applicationWillTerminate` 会取消待执行的延迟任务并同步写入最新设置。设置测试使用临时 plist 和独立的偏好域，跳过系统登录项查询与图标预热。
+
 ### 设置页与访达菜单预览
 
 文件类型页按设置窗口可用宽度切换双栏与上下布局。预览和「试用菜单」共用 `menuPreviewItems`，内置类型使用与 Finder Sync 一致的 `FileDefinition.title`。试选仅定位预览行。拖动及键盘排序共用 `ReorderRow`，通过模型的移动方法更新顺序。
 
-自定义后缀统一去除首尾空白和一个前导点，转换为小写，最长 24 个字符。各段允许英文字母、数字、下划线、短横线与加号，点号分隔的各段均须非空。输入提示和实际提交共用校验逻辑。移除操作保留最近一项的恢复信息，撤销时按原位置插回，避免覆盖其余设置。
+自定义后缀统一去除首尾空白和一个前导点，转换为小写，最长 24 个字符。各段允许英文字母、数字、下划线、短横线与加号，点号分隔的各段均须非空。输入提示和实际提交共用校验逻辑。移除操作保留最近一项的恢复信息。若期间调整了排序，撤销时优先放回原可见前一项之后，其次放在原后一项之前。重新添加同一项会清除对应的撤销提示。撤销和超时回调按操作 ID 匹配，避免处理过期操作。
 
 ### Finder 扩展监视目录
 

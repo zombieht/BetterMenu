@@ -68,8 +68,7 @@ struct BetterMenuSettingsView: View {
           HStack(spacing: 14) {
             Text("已移除「\(removal.title)」").lineLimit(1)
             Button("撤销") {
-              removal.restore()
-              model.removal = nil
+              model.finishRemoval(id: removal.id, undo: true)
             }
             .buttonStyle(.link)
           }
@@ -80,7 +79,7 @@ struct BetterMenuSettingsView: View {
           .padding(.bottom, 12)
           .task(id: removal.id) {
             try? await Task.sleep(for: .seconds(6))
-            if !Task.isCancelled, model.removal?.id == removal.id { model.removal = nil }
+            if !Task.isCancelled { model.finishRemoval(id: removal.id, undo: false) }
           }
         }
       }

@@ -47,6 +47,12 @@
 		B20000000000000000000005 /* FileTransferOperations.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000641 /* FileTransferOperations.swift */; };
 		B20000000000000000000006 /* FileCreator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000721 /* FileCreator.swift */; };
 		B20000000000000000000007 /* DirectoryChangeMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000731 /* DirectoryChangeMonitor.swift */; };
+		B20000000000000000000008 /* BetterMenuSettingsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000200 /* BetterMenuSettingsModel.swift */; };
+		B20000000000000000000009 /* TerminalApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000400 /* TerminalApp.swift */; };
+		B2000000000000000000000A /* IconCacheManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000611 /* IconCacheManager.swift */; };
+		B2000000000000000000000B /* SystemCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000601 /* SystemCommand.swift */; };
+		B2000000000000000000000C /* ExternalAppLauncher.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000401 /* ExternalAppLauncher.swift */; };
+		B2000000000000000000000D /* BetterMenuSettingsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000014 /* BetterMenuSettingsTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -113,6 +119,7 @@
 		B20000000000000000000011 /* BetterMenuTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BetterMenuTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		B20000000000000000000012 /* BetterMenuSecurityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BetterMenuSecurityTests.swift; sourceTree = "<group>"; };
 		B20000000000000000000013 /* BetterMenuCoreServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BetterMenuCoreServiceTests.swift; sourceTree = "<group>"; };
+		B20000000000000000000014 /* BetterMenuSettingsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BetterMenuSettingsTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -237,6 +244,7 @@
 			children = (
 				B20000000000000000000012 /* BetterMenuSecurityTests.swift */,
 				B20000000000000000000013 /* BetterMenuCoreServiceTests.swift */,
+				B20000000000000000000014 /* BetterMenuSettingsTests.swift */,
 			);
 			path = BetterMenuTests;
 			sourceTree = "<group>";
@@ -441,6 +449,12 @@
 				B20000000000000000000005 /* FileTransferOperations.swift in Sources */,
 				B20000000000000000000006 /* FileCreator.swift in Sources */,
 				B20000000000000000000007 /* DirectoryChangeMonitor.swift in Sources */,
+				B20000000000000000000008 /* BetterMenuSettingsModel.swift in Sources */,
+				B20000000000000000000009 /* TerminalApp.swift in Sources */,
+				B2000000000000000000000A /* IconCacheManager.swift in Sources */,
+				B2000000000000000000000B /* SystemCommand.swift in Sources */,
+				B2000000000000000000000C /* ExternalAppLauncher.swift in Sources */,
+				B2000000000000000000000D /* BetterMenuSettingsTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

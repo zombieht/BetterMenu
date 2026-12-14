@@ -150,6 +150,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     updaterController?.checkForUpdates(nil)
   }
 
+  func applicationWillTerminate(_ notification: Notification) {
+    settingsModel.flushPendingSettings()
+  }
+
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
     return false
   }

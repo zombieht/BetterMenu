@@ -160,18 +160,50 @@ final class BetterMenuSettingsModel: ObservableObject {
 
   @Published private(set) var displayMode: BetterMenuDisplayMode {
     didSet {
-      UserDefaults.standard.set(displayMode.rawValue, forKey: Self.displayModeKey)
+      defaults.set(displayMode.rawValue, forKey: Self.displayModeKey)
       onDisplayModeDidChange?(displayMode)
     }
   }
 
-  struct Removal: Identifiable {
-    let id = UUID()
-    let title: String
-    let restore: () -> Void
+  /// 只跟踪删除时可见的邻居，避免隐藏的文件类型影响撤销位置。
+  private struct RemovalPosition {
+    let previous: String?
+    let next: String?
+    let index: Int
+
+    init(in ids: [String], at index: Int) {
+      self.index = index
+      previous = index > 0 ? ids[index - 1] : nil
+      next = index + 1 < ids.count ? ids[index + 1] : nil
+    }
+
+    func insertionIndex(in ids: [String]) -> Int {
+      if let previous, let position = ids.firstIndex(of: previous) { return position + 1 }
+      if let next, let position = ids.firstIndex(of: next) { return position }
+      return min(index, ids.count)
+    }
   }
 
-  @Published var removal: Removal?
+  struct Removal: Identifiable {
+    enum Item: Equatable {
+      case fileExtension(String)
+      case application(String)
+    }
+
+    let item: Item
+    let id = UUID()
+    let title: String
+    fileprivate let restore: @MainActor () -> Void
+  }
+
+  @Published private(set) var removal: Removal?
+
+  func finishRemoval(id: UUID, undo: Bool) {
+    guard let removal, removal.id == id else { return }
+    self.removal = nil
+    if undo { removal.restore() }
+  }
+
   @Published private(set) var extensionStatus = ExtensionStatus(isConfirmed: false)
   @Published private(set) var isRestartingFinder = false
 
@@ -195,14 +227,14 @@ final class BetterMenuSettingsModel: ObservableObject {
 
   @Published var terminalType: String {
     didSet {
-      UserDefaults.standard.set(terminalType, forKey: Self.terminalTypeKey)
+      defaults.set(terminalType, forKey: Self.terminalTypeKey)
       scheduleWriteSharedSettings()
     }
   }
 
   @Published private var menuOrder: [String] {
     didSet {
-      UserDefaults.standard.set(menuOrder, forKey: Self.menuOrderKey)
+      defaults.set(menuOrder, forKey: Self.menuOrderKey)
       scheduleWriteSharedSettings()
     }
   }
@@ -212,6 +244,9 @@ final class BetterMenuSettingsModel: ObservableObject {
   private let notificationObservers = NotificationObserversBox()
   private var isSynchronizingLaunchAtLogin = false
   private var writeDebounceWorkItem: DispatchWorkItem?
+  private let defaults: UserDefaults
+  private let settingsUrl: URL
+  private let prewarmIcons: ([FileDefinition], [String], [FinderAction]) -> Void
 
   // MARK: - 存储 Keys
 
@@ -228,9 +263,24 @@ final class BetterMenuSettingsModel: ObservableObject {
 
   // MARK: - 初始化
 
-  init() {
+  convenience init() {
+    self.init(
+      defaults: .standard, settingsUrl: BetterMenuShared.sharedSettingsUrl,
+      launchAtLogin: SMAppService.mainApp.status == .enabled, prewarmIcons: IconCacheManager.prewarm
+    )
+    refreshExtensionStatus()
+    observeAppActivation()
+  }
+
+  init(
+    defaults: UserDefaults, settingsUrl: URL, launchAtLogin: Bool,
+    prewarmIcons: @escaping ([FileDefinition], [String], [FinderAction]) -> Void
+  ) {
+    self.defaults = defaults
+    self.settingsUrl = settingsUrl
+    self.prewarmIcons = prewarmIcons
     let defaultTypes = betterMenuFileTypes.filter(\.enabledByDefault).map(\.id)
-    UserDefaults.standard.register(defaults: [
+    defaults.register(defaults: [
       Self.displayModeKey: BetterMenuDisplayMode.menuBarOnly.rawValue,
       Self.enabledFileTypesKey: defaultTypes,
       Self.customExtensionsKey: [],
@@ -240,12 +290,12 @@ final class BetterMenuSettingsModel: ObservableObject {
       Self.oldPathCopyEnabledKey: true,
     ])
 
-    let sharedSettings = readSharedSettings()
+    let sharedSettings = readSharedSettings(from: settingsUrl)
 
-    launchAtLogin = SMAppService.mainApp.status == .enabled
+    self.launchAtLogin = launchAtLogin
     displayMode =
       BetterMenuDisplayMode(
-        rawValue: UserDefaults.standard.string(forKey: Self.displayModeKey)
+        rawValue: defaults.string(forKey: Self.displayModeKey)
           ?? BetterMenuDisplayMode.menuBarOnly.rawValue
       ) ?? .menuBarOnly
 
@@ -256,10 +306,10 @@ final class BetterMenuSettingsModel: ObservableObject {
       var acts = defaultSharedActions
       let oldTerminalEnabled =
         sharedSettings.oldTerminalDirectEnabled
-        ?? (UserDefaults.standard.object(forKey: Self.oldTerminalDirectEnabledKey) as? Bool ?? true)
+        ?? (defaults.object(forKey: Self.oldTerminalDirectEnabledKey) as? Bool ?? true)
       let oldPathEnabled =
         sharedSettings.oldPathCopyEnabled
-        ?? (UserDefaults.standard.object(forKey: Self.oldPathCopyEnabledKey) as? Bool ?? true)
+        ?? (defaults.object(forKey: Self.oldPathCopyEnabledKey) as? Bool ?? true)
 
       if let idx = acts.firstIndex(where: { $0.id == "terminal" }) {
         acts[idx].isEnabled = oldTerminalEnabled
@@ -272,22 +322,22 @@ final class BetterMenuSettingsModel: ObservableObject {
     }
 
     let storedTerminalType =
-      sharedSettings.terminalType ?? UserDefaults.standard.string(forKey: Self.terminalTypeKey)
+      sharedSettings.terminalType ?? defaults.string(forKey: Self.terminalTypeKey)
       ?? "com.apple.Terminal"
-    terminalType = Self.migrateTerminalTypeIfNeeded(storedTerminalType)
+    terminalType = Self.migrateTerminalTypeIfNeeded(storedTerminalType, defaults: defaults)
 
     let storedCustomExtensions =
-      sharedSettings.customExtensions ?? UserDefaults.standard.stringArray(
+      sharedSettings.customExtensions ?? defaults.stringArray(
         forKey: Self.customExtensionsKey) ?? []
     enabledFileTypes = Set(
-      sharedSettings.enabledFileTypes ?? UserDefaults.standard.stringArray(
+      sharedSettings.enabledFileTypes ?? defaults.stringArray(
         forKey: Self.enabledFileTypesKey) ?? defaultTypes)
     customExtensions = storedCustomExtensions
 
     let finalDefaultOrder =
       defaultTypes + storedCustomExtensions.map { BetterMenuShared.customMenuId(for: $0) }
     menuOrder = Self.normalizedMenuOrder(
-      sharedSettings.menuOrder ?? UserDefaults.standard.stringArray(forKey: Self.menuOrderKey)
+      sharedSettings.menuOrder ?? defaults.stringArray(forKey: Self.menuOrderKey)
         ?? finalDefaultOrder,
       customExtensions: storedCustomExtensions
     )
@@ -296,8 +346,6 @@ final class BetterMenuSettingsModel: ObservableObject {
       Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
     reconcileMenuOrder()
     writeSharedSettings()
-    refreshExtensionStatus()
-    observeAppActivation()
   }
 
   deinit {
@@ -375,21 +423,40 @@ final class BetterMenuSettingsModel: ObservableObject {
 
   func addCustomExtension(_ value: String) -> Bool {
     guard customExtensionError(value) == nil else { return false }
-    customExtensions.append(normalizedExtension(value))
+    let suffix = normalizedExtension(value)
+    customExtensions.append(suffix)
+    if removal?.item == .fileExtension(suffix) { removal = nil }
     return true
   }
 
   func removeCustomExtension(_ value: String) {
     let id = BetterMenuShared.customMenuId(for: value)
+    let visible = menuPreviewItems.map(\.id)
     guard let index = customExtensions.firstIndex(of: value),
-      let position = menuOrder.firstIndex(of: id)
+      let visibleIndex = visible.firstIndex(of: id),
+      let originalIndex = menuOrder.firstIndex(of: id)
     else { return }
+    let position = RemovalPosition(in: visible, at: visibleIndex)
     customExtensions.remove(at: index)
-    removal = Removal(title: ".\(value)") { [weak self] in
+    let remainingOrder = menuOrder
+    removal = Removal(item: .fileExtension(value), title: ".\(value)") { [weak self] in
       guard let self, !customExtensions.contains(value) else { return }
+      var order = menuOrder
+      // 没有重新排序时连同隐藏项的相对位置一起恢复。
+      let insertion: Int
+      if order.starts(with: remainingOrder) {
+        insertion = originalIndex
+      } else {
+        let currentVisible = menuPreviewItems.map(\.id)
+        let slot = position.insertionIndex(in: currentVisible)
+        if slot < currentVisible.count {
+          insertion = order.firstIndex(of: currentVisible[slot]) ?? order.count
+        } else {
+          insertion = order.count
+        }
+      }
+      order.insert(id, at: insertion)
       customExtensions.insert(value, at: min(index, customExtensions.count))
-      var order = menuOrder.filter { $0 != id }
-      order.insert(id, at: min(position, order.count))
       menuOrder = order
     }
   }
@@ -522,16 +589,28 @@ final class BetterMenuSettingsModel: ObservableObject {
       iconName: editor.iconName,
       isEnabled: true
     )
-    actions.append(newAction)
+    appendApplication(newAction)
+  }
+
+  /// 推荐列表使用编辑器 ID，手动导入使用应用的 Bundle Identifier。
+  private func applicationKey(_ id: String) -> String {
+    BetterMenuShared.supportedEditors.first { $0.bundleIds.contains(id) }?.idString ?? id
+  }
+
+  private func appendApplication(_ action: FinderAction) {
+    actions.append(action)
+    if removal?.item == .application(applicationKey(action.id)) { removal = nil }
   }
 
   /// 移除一个编辑器的 FinderAction
   func removeEditorAction(id: String) {
     guard let index = actions.firstIndex(where: { $0.id == id }) else { return }
+    let position = RemovalPosition(in: actions.map(\.id), at: index)
     let action = actions.remove(at: index)
-    removal = Removal(title: action.title) { [weak self] in
+    removal = Removal(item: .application(applicationKey(id)), title: action.title) { [weak self] in
       guard let self, !actions.contains(where: { $0.id == id }) else { return }
-      actions.insert(action, at: min(index, actions.count))
+      let insertion = position.insertionIndex(in: actions.map(\.id))
+      actions.insert(action, at: insertion)
     }
   }
 
@@ -593,19 +672,19 @@ final class BetterMenuSettingsModel: ObservableObject {
       iconName: "square.and.arrow.up",
       isEnabled: true
     )
-    actions.append(newAction)
+    appendApplication(newAction)
     return true
   }
 
   // MARK: - 内部私有处理方法
 
   private func persistEnabledFileTypes() {
-    UserDefaults.standard.set(Array(enabledFileTypes), forKey: Self.enabledFileTypesKey)
+    defaults.set(Array(enabledFileTypes), forKey: Self.enabledFileTypesKey)
     scheduleWriteSharedSettings()
   }
 
   private func persistCustomExtensions() {
-    UserDefaults.standard.set(customExtensions, forKey: Self.customExtensionsKey)
+    defaults.set(customExtensions, forKey: Self.customExtensionsKey)
     reconcileMenuOrder()
     scheduleWriteSharedSettings()
   }
@@ -725,6 +804,13 @@ final class BetterMenuSettingsModel: ObservableObject {
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: workItem)
   }
 
+  /// 正常退出前在主线程完成尚未落盘的修改。
+  func flushPendingSettings() {
+    guard let pending = writeDebounceWorkItem else { return }
+    pending.cancel()
+    writeSharedSettings()
+  }
+
   private func writeSharedSettings() {
     // 构建包含 actions 数据结构的配置 payload
     let actionsPayload = actions.map {
@@ -745,26 +831,18 @@ final class BetterMenuSettingsModel: ObservableObject {
     ]
 
     do {
-      let directory = BetterMenuShared.sharedSettingsUrl.deletingLastPathComponent()
+      let directory = settingsUrl.deletingLastPathComponent()
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
       let data = try PropertyListSerialization.data(
         fromPropertyList: payload, format: .xml, options: 0)
-      try data.write(to: BetterMenuShared.sharedSettingsUrl, options: .atomic)
+      try data.write(to: settingsUrl, options: .atomic)
+      writeDebounceWorkItem = nil
       // 异步预热图标缓存
-      prewarmIconCache()
+      prewarmIcons(betterMenuFileTypes, customExtensions, actions.filter(\.isEnabled))
     } catch {
       logger.error(
         "BetterMenu shared settings write failed: \(error.localizedDescription, privacy: .public)")
     }
-  }
-
-  /// 异步预热并缓存文件类型图标与已启用操作的 App 图标到磁盘
-  private func prewarmIconCache() {
-    IconCacheManager.prewarm(
-      fileTypes: betterMenuFileTypes,
-      customExtensions: customExtensions,
-      activeActions: actions.filter(\.isEnabled)
-    )
   }
 
   private static var defaultMenuOrder: [String] {
@@ -824,8 +902,10 @@ final class BetterMenuSettingsModel: ObservableObject {
   /// 旧版本使用短名称（如 "terminal"、"iterm2"）保存终端偏好，
   /// 新版本统一使用 Bundle Identifier。此方法在首次启动时将旧值映射为新值，
   /// 并写入迁移标记避免后续重复执行。
-  private static func migrateTerminalTypeIfNeeded(_ stored: String) -> String {
-    guard !UserDefaults.standard.bool(forKey: didMigrateTerminalBundleIdsKey) else {
+  private static func migrateTerminalTypeIfNeeded(_ stored: String, defaults: UserDefaults)
+    -> String
+  {
+    guard !defaults.bool(forKey: didMigrateTerminalBundleIdsKey) else {
       return stored
     }
 
@@ -838,7 +918,7 @@ final class BetterMenuSettingsModel: ObservableObject {
     ]
 
     let migrated = legacyMapping[stored] ?? stored
-    UserDefaults.standard.set(true, forKey: didMigrateTerminalBundleIdsKey)
+    defaults.set(true, forKey: didMigrateTerminalBundleIdsKey)
     return migrated
   }
 }
