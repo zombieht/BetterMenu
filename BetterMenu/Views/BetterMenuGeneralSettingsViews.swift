@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 // MARK: - 通用设置页面
 
 struct GeneralSettingsPage: View {
+  let proxy: ScrollViewProxy
   @EnvironmentObject private var model: BetterMenuSettingsModel
 
   var body: some View {
@@ -26,7 +27,7 @@ struct GeneralSettingsPage: View {
       }
 
       SettingsSection {
-        QuickAccessSettingsCard()
+        QuickAccessSettingsCard(proxy: proxy)
       }
     }
   }
@@ -65,7 +66,7 @@ struct DisplayModeSettingsRow: View {
 
 struct QuickAccessSettingsCard: View {
   @State private var selectedAction: String?
-  @State private var dropTarget: String?
+  let proxy: ScrollViewProxy
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @EnvironmentObject private var model: BetterMenuSettingsModel
 
@@ -81,25 +82,21 @@ struct QuickAccessSettingsCard: View {
         addActionMenu
       }
 
-      VStack(spacing: 0) {
-        ForEach(model.actions) { action in
-          FinderActionSettingsRow(
-            action: action,
-            isEnabled: actionEnabledBinding(for: action),
-            isInstalled: model.isActionInstalled(action.id),
-            onRemove: canRemove(action)
-              ? {
-                model.removeEditorAction(id: action.id)
-              } : nil
-          )
-          .modifier(
-            ReorderRow(
-              id: action.id, ids: model.actions.map(\.id), rowHeight: 54,
-              target: $dropTarget, move: model.moveAction, selection: $selectedAction)
-          )
-          .overlay(alignment: .bottom) {
-            if action.id != model.actions.last?.id { Divider().padding(.leading, 64) }
-          }
+      ReorderList(
+        items: { model.actions }, rowHeight: 54, proxy: proxy, selection: $selectedAction,
+        move: model.moveAction
+      ) { action in
+        FinderActionSettingsRow(
+          action: action,
+          isEnabled: actionEnabledBinding(for: action),
+          isInstalled: model.isActionInstalled(action.id),
+          onRemove: canRemove(action)
+            ? {
+              model.removeEditorAction(id: action.id)
+            } : nil
+        )
+        .overlay(alignment: .bottom) {
+          if action.id != model.actions.last?.id { Divider().padding(.leading, 64) }
         }
       }
       .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: model.actions.map(\.id))

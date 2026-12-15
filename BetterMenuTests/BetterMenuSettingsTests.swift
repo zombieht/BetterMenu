@@ -5,6 +5,34 @@ final class BetterMenuSettingsTests: XCTestCase {
   private let directory = FileManager.default.temporaryDirectory
     .appendingPathComponent("BetterMenuSettingsTests-\(UUID().uuidString)", isDirectory: true)
 
+  func testReorderTracksScrolledRowsAndStopsAtEnds() {
+    func position(top: CGFloat, pointer: CGFloat) -> ReorderPosition {
+      ReorderPosition(
+        count: 24, rowHeight: 32, y: top + pointer,
+        visible: CGRect(x: 0, y: top, width: 250, height: 320))
+    }
+    XCTAssertEqual(position(top: 0, pointer: 312).destination, 9)
+    XCTAssertEqual(position(top: 0, pointer: 312).scrollIndex, 10)
+    XCTAssertEqual(position(top: 32, pointer: 312).destination, 10)
+    XCTAssertEqual(position(top: 32, pointer: 312).scrollIndex, 11)
+    XCTAssertEqual(position(top: 64, pointer: 10).scrollIndex, 1)
+    XCTAssertNil(position(top: 64, pointer: 160).scrollIndex)
+    XCTAssertEqual(position(top: 64, pointer: -90).destination, 2)
+    XCTAssertEqual(position(top: 64, pointer: 410).destination, 11)
+    XCTAssertEqual(position(top: 0, pointer: -50).destination, 0)
+    XCTAssertNil(position(top: 0, pointer: -50).scrollIndex)
+    XCTAssertEqual(position(top: 448, pointer: 400).destination, 23)
+    XCTAssertNil(position(top: 448, pointer: 400).scrollIndex)
+  }
+
+  func testPartlyVisibleActionScrollsIntoViewFirst() {
+    let visible = CGRect(x: 0, y: 70, width: 440, height: 300)
+    let up = ReorderPosition(count: 20, rowHeight: 54, y: 74, visible: visible)
+    let down = ReorderPosition(count: 20, rowHeight: 54, y: 366, visible: visible)
+    XCTAssertEqual(up.scrollIndex, 1)
+    XCTAssertEqual(down.scrollIndex, 6)
+  }
+
   @MainActor
   private func makeModel() throws -> BetterMenuSettingsModel {
     let suite = "BetterMenuSettingsTests-\(UUID().uuidString)"

@@ -4,23 +4,47 @@ import SwiftUI
 // MARK: - 新建文件类型页面
 
 struct FileTypesPage: View {
-  let wide: Bool
+  let proxy: ScrollViewProxy
+  @State private var wide = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  nonisolated private static let formatsWidth: CGFloat = 344
+  nonisolated private static let previewWidth: CGFloat = 290
+  nonisolated private static let gap: CGFloat = 18
+
+  private func jump(to section: SettingsScrollTarget) {
+    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+      proxy.scrollTo(section, anchor: .top)
+    }
+  }
 
   var body: some View {
     let layout =
       wide
-      ? AnyLayout(HStackLayout(alignment: .top, spacing: 18))
-      : AnyLayout(VStackLayout(alignment: .leading, spacing: 18))
+      ? AnyLayout(HStackLayout(alignment: .top, spacing: Self.gap))
+      : AnyLayout(VStackLayout(alignment: .leading, spacing: Self.gap))
     VStack(alignment: .leading, spacing: 20) {
-      PageHeader(title: "新建文件类型", subtitle: "选择要显示的格式，拖动预览中的项目即可调整访达菜单顺序。")
+      HStack {
+        PageHeader(title: "新建文件类型", subtitle: "选择要显示的格式，拖动预览中的项目即可调整访达菜单顺序。")
+        if !wide {
+          Spacer()
+          Button("查看预览", systemImage: "arrow.down") { jump(to: .menuPreview) }
+            .fixedSize()
+        }
+      }
       layout {
         FileTypesCard()
-          .frame(minWidth: wide ? 344 : nil, maxWidth: .infinity)
-        MenuPreviewCard()
-          .frame(maxWidth: wide ? 290 : .infinity)
+          .frame(minWidth: wide ? Self.formatsWidth : nil, maxWidth: .infinity)
+        MenuPreviewCard(backToFormats: wide ? nil : { jump(to: .top) })
+          .frame(width: wide ? Self.previewWidth : nil)
+          .id(SettingsScrollTarget.menuPreview)
       }
     }
-
+    .frame(minWidth: 0, maxWidth: .infinity)
+    .onGeometryChange(for: Bool.self) { geometry in
+      geometry.size.width >= Self.formatsWidth + Self.gap + Self.previewWidth
+    } action: {
+      wide = $0
+    }
   }
 }
 
@@ -193,12 +217,12 @@ struct CustomExtensionTag: View {
 // MARK: - 菜单预览
 
 struct MenuPreviewCard: View {
+  let backToFormats: (() -> Void)?
   @EnvironmentObject private var model: BetterMenuSettingsModel
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var selection: String?
   @State private var highlighted: String?
   @State private var hovered: String?
-  @State private var dropTarget: String?
 
   var body: some View {
     let items = model.menuPreviewItems
@@ -210,6 +234,10 @@ struct MenuPreviewCard: View {
         Text("\(items.count) 项")
           .foregroundStyle(.secondary)
         Spacer()
+        if let backToFormats {
+          Button("返回格式选择", systemImage: "arrow.up", action: backToFormats)
+            .buttonStyle(.link)
+        }
         Menu {
           Menu {
             if items.isEmpty {
@@ -259,50 +287,44 @@ struct MenuPreviewCard: View {
         } else {
           ScrollViewReader { proxy in
             ScrollView {
-              VStack(spacing: 0) {
-                ForEach(items) { item in
-                  HStack(spacing: 8) {
-                    FileTypeIconView(fileTypeId: item.id)
-                      .frame(
-                        width: BetterMenuShared.menuIconSize.width,
-                        height: BetterMenuShared.menuIconSize.height)
-                    Text(item.title)
-                      .lineLimit(1)
-                      .truncationMode(.middle)
-                    Spacer(minLength: 2)
-                    ReorderHandle()
-                  }
-                  .padding(.horizontal, 9)
-                  .frame(height: 32)
-                  .background(
-                    Color.accentColor.opacity(
-                      highlighted == item.id ? 0.3 : hovered == item.id ? 0.13 : 0),
-                    in: RoundedRectangle(cornerRadius: 6)
-                  )
-                  .contentShape(Rectangle())
-                  .onHover { inside in
-                    if inside { hovered = item.id } else if hovered == item.id { hovered = nil }
-                  }
-                  .help(item.title)
-                  .modifier(
-                    ReorderRow(
-                      id: item.id, ids: ids, rowHeight: 32, target: $dropTarget,
-                      move: model.moveMenuPreviewItem, selection: $selection)
-                  )
-                  .id(item.id)
+              ReorderList(
+                items: { model.menuPreviewItems }, rowHeight: 32, proxy: proxy,
+                selection: $selection,
+                move: model.moveMenuPreviewItem
+              ) { item in
+                HStack(spacing: 8) {
+                  FileTypeIconView(fileTypeId: item.id)
+                    .frame(
+                      width: BetterMenuShared.menuIconSize.width,
+                      height: BetterMenuShared.menuIconSize.height)
+                  Text(item.title)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                  Spacer(minLength: 2)
+                  ReorderHandle()
                 }
+                .padding(.horizontal, 9)
+                .frame(height: 32)
+                .background(
+                  Color.accentColor.opacity(
+                    highlighted == item.id ? 0.3 : hovered == item.id ? 0.13 : 0),
+                  in: RoundedRectangle(cornerRadius: 6)
+                )
+                .contentShape(Rectangle())
+                .onHover { inside in
+                  if inside { hovered = item.id } else if hovered == item.id { hovered = nil }
+                }
+                .help(item.title)
               }
             }
-            .frame(height: CGFloat(min(items.count, 10)) * 32)
-            .onChange(of: selection) {
+            .frame(height: CGFloat(min(items.count, backToFormats == nil ? 10 : 8)) * 32)
+            .onChange(of: backToFormats != nil) {
               if let selection { proxy.scrollTo(selection) }
-            }
-            .onChange(of: ids) {
-              if let selection, ids.contains(selection) { proxy.scrollTo(selection) }
             }
             .task(id: highlighted) {
               guard let highlighted else { return }
               await Task.yield()
+              guard !Task.isCancelled else { return }
               proxy.scrollTo(highlighted, anchor: .center)
               try? await Task.sleep(for: .milliseconds(1100))
               if !Task.isCancelled { self.highlighted = nil }
@@ -318,7 +340,7 @@ struct MenuPreviewCard: View {
       .shadow(color: .black.opacity(0.13), radius: 10, y: 4)
 
       Label(
-        items.isEmpty ? "选择文件类型或添加后缀" : "选中一行后按 ⌥↑ / ⌥↓ 排序",
+        items.isEmpty ? "选择文件类型或添加后缀" : "⌥↑ / ⌥↓ 排序，右键可移到首尾",
         systemImage: items.isEmpty ? "plus.circle" : "keyboard"
       )
       .font(.callout)
@@ -333,6 +355,7 @@ struct MenuPreviewCard: View {
     )
     .onChange(of: ids) { before, after in
       if let selection, !after.contains(selection) { self.selection = nil }
+      if let hovered, !after.contains(hovered) { self.hovered = nil }
       highlighted = after.first { !before.contains($0) }
     }
     .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: ids)

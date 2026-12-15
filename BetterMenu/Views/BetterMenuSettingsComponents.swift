@@ -142,76 +142,155 @@ struct ReorderHandle: View {
   }
 }
 
-struct ReorderRow: ViewModifier {
-  let id: String
-  let ids: [String]
+/// 所有坐标都以列表顶部为原点，滚动时指针即使不动也会对应到新行。
+struct ReorderPosition: Equatable {
+  let count: Int
   let rowHeight: CGFloat
-  @Binding var target: String?
-  let move: (IndexSet, Int) -> Void
-  @GestureState private var dragging = false
+  let y: CGFloat
+  let visible: CGRect
 
-  private func destination(from index: Int, translation: CGFloat) -> Int {
-    let offset = Int((translation / rowHeight).rounded())
-    return min(ids.count - 1, max(0, index + offset))
+  var destination: Int {
+    // 指针拖出视口时，落点停在可见边缘，不跳过尚未滚入的行。
+    let clamped = visible.isEmpty ? y : max(visible.minY, min(y, visible.maxY.nextDown))
+    return max(0, min(count - 1, Int(floor(clamped / rowHeight))))
   }
 
-  @Binding var selection: String?
-  @FocusState private var focused: Bool
+  /// 每次只露出下一行，由滚动后的可见区域触发下一步。
+  var scrollIndex: Int? {
+    guard count > 0, visible.height > 0, visible.maxY > 0,
+      visible.minY < CGFloat(count) * rowHeight
+    else { return nil }
+    let edge = min(24, visible.height / 3)
+    if y < visible.minY + edge, visible.minY > 0.5 {
+      return max(0, Int(ceil(visible.minY / rowHeight)) - 1)
+    }
+    if y > visible.maxY - edge, visible.maxY < CGFloat(count) * rowHeight - 0.5 {
+      return min(count - 1, Int(floor(visible.maxY / rowHeight)))
+    }
+    return nil
+  }
+}
 
-  func body(content: Content) -> some View {
-    content
-      .contentShape(Rectangle())
-      .background(
-        Color.accentColor.opacity(selection == id ? 0.19 : 0),
-        in: RoundedRectangle(cornerRadius: 7)
-      )
-      .overlay {
-        if target == id {
-          RoundedRectangle(cornerRadius: 7).strokeBorder(Color.accentColor, lineWidth: 2)
-            .allowsHitTesting(false)
-        }
-      }
-      .focusable()
-      .focused($focused)
-      .onTapGesture {
-        focused = true
-        selection = id
-      }
-      .onChange(of: focused) { if focused { selection = id } }
-      .onChange(of: selection) { if selection == id { focused = true } }
-      .onKeyPress(keys: [.upArrow, .downArrow]) { press in
-        guard let index = ids.firstIndex(of: id) else { return .ignored }
-        let next = index + (press.key == .upArrow ? -1 : 1)
-        if ids.indices.contains(next) {
-          if press.modifiers.contains(.option) {
-            move(IndexSet(integer: index), next > index ? next + 1 : next)
-          } else {
-            selection = ids[next]
+private struct ReorderLayoutInfo: Equatable {
+  var top: CGFloat = 0
+  var visible: CGRect = .zero
+}
+
+struct ReorderList<Item: Identifiable, Row: View>: View where Item.ID == String {
+  let items: () -> [Item]
+  let rowHeight: CGFloat
+  let proxy: ScrollViewProxy
+  @Binding var selection: String?
+  let move: (IndexSet, Int) -> Void
+  @ViewBuilder let row: (Item) -> Row
+
+  @State private var layout = ReorderLayoutInfo()
+  @GestureState private var drag: DragGesture.Value?
+  @FocusState private var focused: String?
+
+  private func position(at y: CGFloat, count: Int) -> ReorderPosition {
+    ReorderPosition(
+      count: count, rowHeight: rowHeight, y: y - layout.top,
+      visible: layout.visible)
+  }
+
+  var body: some View {
+    let rows = items()
+    let ids = rows.map(\.id)
+    let target = drag.map { position(at: $0.location.y, count: ids.count) }
+    let scrollID = target?.scrollIndex.map { ids[$0] }
+    VStack(spacing: 0) {
+      ForEach(Array(rows.enumerated()), id: \.element.id) { index, item in
+        row(item)
+          .frame(height: rowHeight)
+          .contentShape(Rectangle())
+          .background(
+            Color.accentColor.opacity(selection == item.id ? 0.19 : 0),
+            in: RoundedRectangle(cornerRadius: 7)
+          )
+          .overlay {
+            if target?.destination == index {
+              RoundedRectangle(cornerRadius: 7).strokeBorder(Color.accentColor, lineWidth: 2)
+                .allowsHitTesting(false)
+            }
           }
-        }
-        return .handled
-      }
-      .gesture(
-        DragGesture(minimumDistance: 3, coordinateSpace: .global)
-          .updating($dragging) { _, active, _ in active = true }
-          .onChanged { value in
-            guard let index = ids.firstIndex(of: id) else { return }
-            target = ids[destination(from: index, translation: value.translation.height)]
-            NSCursor.closedHand.set()
+          .focusable()
+          .focused($focused, equals: item.id)
+          .onTapGesture { focused = item.id }
+          .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
+            // macOS 连续按键可能复用上一次的处理闭包，按稳定 ID 查询实时位置。
+            let ids = items().map(\.id)
+            guard let index = ids.firstIndex(of: item.id) else { return .ignored }
+            let step = press.key == .upArrow ? -1 : 1
+            let next =
+              press.modifiers.contains(.command)
+              ? (step < 0 ? 0 : ids.count - 1) : index + step
+            guard ids.indices.contains(next), drag == nil else { return .handled }
+            if press.modifiers.contains(.option) {
+              reorder(item.id, to: next)
+            } else {
+              selection = ids[next]
+            }
+            return .handled
           }
-          .onEnded { value in
-            guard let index = ids.firstIndex(of: id) else { return }
-            let next = destination(from: index, translation: value.translation.height)
-            guard index != next else { return }
-            selection = id
-            move(IndexSet(integer: index), next > index ? next + 1 : next)
+          .contextMenu {
+            Button("移到顶部") { reorder(item.id, to: 0) }.disabled(index == 0)
+            Button("移到底部") { reorder(item.id, to: items().count - 1) }.disabled(
+              index == ids.count - 1)
           }
-      )
-      .onChange(of: dragging) {
-        if !dragging {
-          target = nil
-          NSCursor.arrow.set()
-        }
+          .gesture(
+            DragGesture(minimumDistance: 3, coordinateSpace: .global)
+              .updating($drag) { value, state, _ in state = value }
+              .onEnded { value in
+                reorder(item.id, to: position(at: value.location.y, count: ids.count).destination)
+              }
+          )
+          .id(item.id)
       }
+    }
+    .onGeometryChange(for: ReorderLayoutInfo.self) { geometry in
+      let frame = geometry.frame(in: .global)
+      let viewport = geometry.bounds(of: .scrollView) ?? CGRect(origin: .zero, size: frame.size)
+      let detail = geometry.bounds(of: .named("settingsDetail")) ?? viewport
+      return ReorderLayoutInfo(top: frame.minY, visible: viewport.intersection(detail))
+    } action: {
+      layout = $0
+    }
+    .task(id: scrollID) {
+      guard let scrollID else { return }
+      do {
+        try await Task.sleep(for: .milliseconds(105))
+        proxy.scrollTo(scrollID)
+      } catch { return }
+    }
+    .onChange(of: drag != nil) {
+      if drag != nil { NSCursor.closedHand.set() } else { NSCursor.arrow.set() }
+    }
+    .onChange(of: focused) {
+      if let focused { selection = focused }
+    }
+    .onChange(of: selection) {
+      if let selection {
+        focused = selection
+        proxy.scrollTo(selection)
+      }
+    }
+    .onChange(of: ids) { before, after in
+      guard let selection else { return }
+      guard after.contains(selection) else {
+        self.selection = nil
+        return
+      }
+      if before.count == after.count { proxy.scrollTo(selection) }
+    }
+  }
+
+  private func reorder(_ id: String, to next: Int) {
+    let current = items()
+    guard let index = current.firstIndex(where: { $0.id == id }), current.indices.contains(next)
+    else { return }
+    selection = id
+    guard index != next else { return }
+    move(IndexSet(integer: index), next > index ? next + 1 : next)
   }
 }

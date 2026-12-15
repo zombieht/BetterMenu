@@ -31,13 +31,16 @@ enum SettingsPage: String, CaseIterable, Identifiable {
 
 // MARK: - 设置主界面
 
+enum SettingsScrollTarget {
+  case top
+  case menuPreview
+}
+
 struct BetterMenuSettingsView: View {
   @ObservedObject private var model: BetterMenuSettingsModel
   @State private var selection: SettingsPage?
-  @State private var wideFileTypes = false
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   private let sidebarWidth: CGFloat = 184
-  private let detailMinWidth: CGFloat = 566
   private let detailMaxWidth: CGFloat = 920
 
   init(model: BetterMenuSettingsModel) {
@@ -51,13 +54,17 @@ struct BetterMenuSettingsView: View {
         .frame(width: sidebarWidth)
         .fixedSize(horizontal: true, vertical: false)
       Divider()
-      ScrollView {
-        selectedPage
-          .padding(.horizontal, 28)
-          .padding(.top, 38)
-          .padding(.bottom, 28)
-          .frame(maxWidth: detailMaxWidth, alignment: .leading)
-          .frame(maxWidth: .infinity, alignment: .center)
+      ScrollViewReader { proxy in
+        ScrollView {
+          selectedPage(proxy)
+            .padding(.horizontal, 28)
+            .padding(.top, 38)
+            .padding(.bottom, 28)
+            .id(SettingsScrollTarget.top)
+            .frame(maxWidth: detailMaxWidth, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .center)
+        }
+        .coordinateSpace(name: "settingsDetail")
       }
       .frame(minWidth: 0, maxWidth: .infinity)
       .id(selection)
@@ -85,7 +92,6 @@ struct BetterMenuSettingsView: View {
       }
       .scrollIndicators(.automatic)
       .frame(
-        minWidth: detailMinWidth,
         maxWidth: .infinity,
         maxHeight: .infinity,
         alignment: .topLeading
@@ -97,13 +103,7 @@ struct BetterMenuSettingsView: View {
           .gesture(WindowDragGesture())
       }
     }
-    .frame(minWidth: sidebarWidth + detailMinWidth, minHeight: 550)
-    .onGeometryChange(for: Bool.self) { geometry in
-      // 以窗口可用宽度为准，避免双栏自身的最小宽度阻止布局收起。
-      geometry.size.width - sidebarWidth - 56 >= 648
-    } action: {
-      wideFileTypes = $0
-    }
+    .frame(minWidth: 750, minHeight: 550)
     .ignoresSafeArea()
     .environmentObject(model)
     .background {
@@ -168,14 +168,14 @@ struct BetterMenuSettingsView: View {
   }
 
   @ViewBuilder
-  private var selectedPage: some View {
+  private func selectedPage(_ proxy: ScrollViewProxy) -> some View {
     switch selection ?? .general {
     case .general:
-      GeneralSettingsPage()
+      GeneralSettingsPage(proxy: proxy)
     case .permissions:
       PermissionsPage()
     case .fileTypes:
-      FileTypesPage(wide: wideFileTypes)
+      FileTypesPage(proxy: proxy)
     case .about:
       AboutPage()
     }

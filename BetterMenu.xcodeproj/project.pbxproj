@@ -53,6 +53,7 @@
 		B2000000000000000000000B /* SystemCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000601 /* SystemCommand.swift */; };
 		B2000000000000000000000C /* ExternalAppLauncher.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000401 /* ExternalAppLauncher.swift */; };
 		B2000000000000000000000D /* BetterMenuSettingsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000014 /* BetterMenuSettingsTests.swift */; };
+		B2000000000000000000000E /* BetterMenuSettingsComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000513 /* BetterMenuSettingsComponents.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -455,6 +456,7 @@
 				B2000000000000000000000B /* SystemCommand.swift in Sources */,
 				B2000000000000000000000C /* ExternalAppLauncher.swift in Sources */,
 				B2000000000000000000000D /* BetterMenuSettingsTests.swift in Sources */,
+				B2000000000000000000000E /* BetterMenuSettingsComponents.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
