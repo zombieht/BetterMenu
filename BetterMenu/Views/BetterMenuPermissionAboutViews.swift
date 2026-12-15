@@ -3,11 +3,12 @@ import SwiftUI
 // MARK: - 权限与扩展管理页面
 
 struct PermissionsPage: View {
+  let repair: () -> Void
   var body: some View {
     VStack(alignment: .leading, spacing: 20) {
       PageHeader(title: "权限与扩展", subtitle: "管理访达扩展，并在需要时重新载入右键菜单。")
       PermissionStatusCard()
-      SettingsDiagnosticsCard()
+      SettingsDiagnosticsCard(repair: repair)
       FinderRestartCard()
     }
   }
@@ -60,6 +61,8 @@ struct PermissionStatusCard: View {
 }
 
 private struct SettingsDiagnosticsCard: View {
+  let repair: () -> Void
+  @State private var broken: [String] = []
   @EnvironmentObject private var model: BetterMenuSettingsModel
   @State private var matchesDisk = false
   @State private var cacheReady = false
@@ -88,6 +91,9 @@ private struct SettingsDiagnosticsCard: View {
             Text("检查中…").foregroundStyle(.secondary)
           } else if model.saveError != nil || model.hasPendingChanges {
             Text(model.saveError == nil ? "等待保存" : "保存失败").foregroundStyle(.orange)
+          } else if !broken.isEmpty {
+            Text("模板异常 · " + broken.joined(separator: "、")).foregroundStyle(.orange).lineLimit(2)
+            Button("修复模板", action: repair)
           } else if matchesDisk {
             Text("与当前设置一致").foregroundStyle(.secondary)
           } else {
@@ -123,10 +129,15 @@ private struct SettingsDiagnosticsCard: View {
     .task(id: checkID) {
       checking = true
       model.refreshExtensionStatus()
+      let snapshot = model.snapshot
+      broken = await Task.detached(priority: .utility) {
+        let summaries = snapshot.summaries()
+        return snapshot.types.filter { summaries[$0.id]?.failed == true }.map(\.title)
+      }.value
       for attempt in 0..<4 {
         if attempt > 0 { try? await Task.sleep(for: .milliseconds(350)) }
         guard !Task.isCancelled else { return }
-        matchesDisk = model.settingsMatchDisk()
+        matchesDisk = model.metadataMatchesDisk()
         let readable = await Task.detached(priority: .utility) {
           guard let data = try? Data(contentsOf: BetterMenuShared.iconCacheUrl),
             let icons = try? PropertyListDecoder().decode([String: Data].self, from: data)

@@ -4,14 +4,14 @@ import os
 /// 负责从共享存储中加载 BetterMenu 偏好设置快照，并监控设置 plist 目录变化以自动刷新缓存。
 final class SettingsMonitor: @unchecked Sendable {
   private let logger = Logger(subsystem: "com.zombie.BetterMenu", category: "SettingsMonitor")
-  private let directoryMonitor = DirectoryChangeMonitor(
-    directoryUrl: BetterMenuShared.sharedSettingsUrl.deletingLastPathComponent(),
-    queueLabel: "com.zombie.BetterMenu.settingsMonitorQueue"
-  )
+  private let settingsURL: URL
+  private let directoryMonitor: DirectoryChangeMonitor
 
   // 跨线程读写的缓存状态用 lock 保护
   private struct State {
-    var cachedSnapshot: SettingsSnapshot?
+    var lastValid: SettingsSnapshot?
+    var needsRefresh = true
+    var callback: (@Sendable () -> Void)?
   }
   private let stateLock = NSLock()
   private var state = State()
@@ -23,12 +23,21 @@ final class SettingsMonitor: @unchecked Sendable {
     let menuOrder: [String]?
     let actions: [FinderAction]
     let templateIDs: [String: String]
+    let unavailable: Bool
   }
 
   /// 偏好设置发生变化时的回调
-  var onSettingsChanged: (@Sendable () -> Void)?
+  var onSettingsChanged: (@Sendable () -> Void)? {
+    get { stateLock.withLock { state.callback } }
+    set { stateLock.withLock { state.callback = newValue } }
+  }
 
-  init() {
+  init(settingsURL: URL = BetterMenuShared.sharedSettingsUrl) {
+    self.settingsURL = settingsURL
+    directoryMonitor = DirectoryChangeMonitor(
+      directoryUrl: settingsURL.deletingLastPathComponent(),
+      queueLabel: "com.zombie.BetterMenu.settingsMonitorQueue")
+
     startMonitoring()
   }
 
@@ -37,35 +46,61 @@ final class SettingsMonitor: @unchecked Sendable {
   }
 
   /// 获取最新的偏好设置快照，如果缓存有效直接返回，否则重新读取。
-  /// 使用 double-checked locking 确保多线程下只采纳一次加载结果。
-  func getCurrentSnapshot() -> SettingsSnapshot {
-    // 快速路径：检查缓存
+  func getCurrentSnapshot(refresh: Bool = false) -> SettingsSnapshot {
+    // 读取与失效串行化，防止已失效的读取结果重新进入缓存。
     stateLock.lock()
-    if let cached = state.cachedSnapshot {
-      stateLock.unlock()
-      return cached
+    defer { stateLock.unlock() }
+    if !refresh, !state.needsRefresh, let cached = state.lastValid { return cached }
+    do {
+      let snapshot = makeSnapshot(try checkedSettings(from: settingsURL))
+      state.lastValid = snapshot
+      state.needsRefresh = false
+      return snapshot
+    } catch {
+      state.needsRefresh = true
+      let missing = (error as? CocoaError)?.code == .fileReadNoSuchFile
+      do {
+        let mirror = try checkedSettings(from: settingsURL.appendingPathExtension("lastgood"))
+        let snapshot = makeSnapshot(mirror)
+        state.lastValid = snapshot
+        return snapshot
+      } catch {
+        if let lastValid = state.lastValid { return lastValid }
+        // 全新安装允许使用内置默认值，但损坏的配置不能当作空模板。
+        let firstRun = missing && (error as? CocoaError)?.code == .fileReadNoSuchFile
+        return makeSnapshot(.empty, unavailable: !firstRun)
+      }
     }
-    stateLock.unlock()
-
-    // 慢速路径：加载配置
-    let snapshot = loadSnapshot()
-
-    // 在锁内二次检查：另一线程可能已抢先完成加载
-    stateLock.lock()
-    if let cached = state.cachedSnapshot {
-      stateLock.unlock()
-      return cached
-    }
-    state.cachedSnapshot = snapshot
-    stateLock.unlock()
-
-    return snapshot
   }
 
-  /// 从共享 plist 加载并组装一份完整的偏好设置快照。
-  private func loadSnapshot() -> SettingsSnapshot {
-    let shared = readSharedSettings()
+  func template(for definition: FileDefinition) throws -> FileTemplate? {
+    let store = TemplateStore(settingsURL: settingsURL)
+    // 每次保存生成新 UUID。仅在引用已变化时追随新版本，避免重复读取损坏文件。
+    var failedReference: String?
+    for _ in 0..<6 {
+      let snapshot = getCurrentSnapshot(refresh: true)
+      guard !snapshot.unavailable else {
+        throw TemplateError("无法读取配置，请打开 BetterMenu 恢复配置后再试。")
+      }
+      if let suffix = BetterMenuShared.customExtension(fromMenuId: definition.id),
+        !snapshot.customExtensions.contains(suffix)
+      {
+        throw TemplateError("文件类型已更改，请重新打开右键菜单。")
+      }
+      guard let reference = snapshot.templateIDs[definition.id] else { return nil }
+      if reference == failedReference { break }
+      do {
+        return try store.load(reference)
+      } catch {
+        failedReference = reference
+      }
+    }
+    throw TemplateError("「\(definition.title)」模板不可用，请在文件模板中重新导入或恢复默认。")
+  }
 
+  private func makeSnapshot(_ shared: SharedSettingsPayload, unavailable: Bool = false)
+    -> SettingsSnapshot
+  {
     // 默认启用列表从共享定义中动态计算，确保与主程序保持一致
     let defaultEnabledFileTypeIds = Set(
       BetterMenuShared.supportedFileTypes.filter(\.enabledByDefault).map(\.id))
@@ -106,7 +141,7 @@ final class SettingsMonitor: @unchecked Sendable {
       enabledFileTypes: enabledIds,
       customExtensions: customExts,
       menuOrder: shared.menuOrder,
-      actions: finalActions, templateIDs: shared.templateIDs
+      actions: finalActions, templateIDs: shared.templateIDs, unavailable: unavailable
     )
   }
 
@@ -116,12 +151,11 @@ final class SettingsMonitor: @unchecked Sendable {
       guard let self = self else { return }
       self.logger.info("Settings directory changed, invalidating cached configuration")
 
-      self.stateLock.lock()
-      self.state.cachedSnapshot = nil
-      self.stateLock.unlock()
-
-      // 触发外部无效化通知
-      self.onSettingsChanged?()
+      let callback = self.stateLock.withLock {
+        self.state.needsRefresh = true
+        return self.state.callback
+      }
+      callback?()
     }
   }
 

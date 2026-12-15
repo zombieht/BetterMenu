@@ -221,12 +221,15 @@ final class BetterMenuSettingsTests: XCTestCase {
     try model.setTemplate(.text("import"), for: "md")
     let backup = try model.backup()
     try model.setTemplate(.text("keep"), for: "md")
+    let previous = try backup.encoded()
+    try previous.write(to: model.snapshot.rollbackURL)
     let original = model.templateIDs
     let url = directory.appendingPathComponent("settings.plist")
     try FileManager.default.removeItem(at: url)
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
     XCTAssertThrowsError(try model.restore(backup))
     XCTAssertEqual(model.templateIDs, original)
+    XCTAssertEqual(try Data(contentsOf: model.snapshot.rollbackURL), previous)
     XCTAssertEqual(try model.template(for: "md"), .text("keep"))
     XCTAssertEqual(
       try FileManager.default.contentsOfDirectory(
@@ -372,5 +375,187 @@ final class BetterMenuSettingsTests: XCTestCase {
     model.finishRemoval(id: currentId, undo: false)
     XCTAssertNil(model.removal)
     XCTAssertFalse(model.actions.contains { $0.id == editor.id })
+  }
+}
+
+extension BetterMenuSettingsTests {
+  @MainActor
+  func testDamagedSettingsPreserveTemplatesAndOriginal() throws {
+    let model = try makeModel()
+    try model.setTemplate(.text("keep"), for: "md")
+    let url = model.snapshot.url
+    try Data("broken".utf8).write(to: url)
+    let recovered = try makeModel()
+    XCTAssertNotNil(recovered.recoveryNotice)
+    XCTAssertFalse(recovered.writesBlocked)
+    XCTAssertEqual(try recovered.template(for: "md"), .text("keep"))
+    XCTAssertTrue(recovered.settingsMatchDisk())
+    let paths = try FileManager.default.contentsOfDirectory(
+      at: directory, includingPropertiesForKeys: nil)
+    let damaged = try XCTUnwrap(paths.first { $0.lastPathComponent.contains(".damaged-") })
+    XCTAssertEqual(try Data(contentsOf: damaged), Data("broken".utf8))
+    try FileManager.default.removeItem(at: url)
+    XCTAssertEqual(try makeModel().template(for: "md"), .text("keep"))
+  }
+
+  @MainActor
+  func testRuntimeCorruptionPreservesOriginalBeforeSaving() throws {
+    let model = try makeModel()
+    let url = model.snapshot.url
+    try Data("unreadable".utf8).write(to: url)
+    try model.setTemplate(.text("current"), for: "md")
+    XCTAssertTrue(model.settingsMatchDisk())
+    XCTAssertNotNil(model.recoveryNotice)
+    let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+    let name = try XCTUnwrap(names.first { $0.contains(".damaged-") })
+    XCTAssertEqual(
+      try Data(contentsOf: directory.appendingPathComponent(name)), Data("unreadable".utf8))
+  }
+
+  @MainActor
+  func testUnreadableConfigurationRequiresExplicitRestore() throws {
+    let model = try makeModel()
+    let url = model.snapshot.url
+    let valid = try model.backup()
+    let malformed = try PropertyListSerialization.data(
+      fromPropertyList: ["templateIDs": ["md": 15]], format: .binary, options: 0)
+    try malformed.write(to: url)
+    try FileManager.default.removeItem(at: url.appendingPathExtension("lastgood"))
+    let locked = try makeModel()
+    XCTAssertTrue(locked.writesBlocked)
+    locked.disableAllFileTypes()
+    locked.flushPendingSettings()
+    XCTAssertThrowsError(try locked.setTemplate(.text("new"), for: "md"))
+    XCTAssertEqual(try Data(contentsOf: url), malformed)
+    try locked.restore(valid)
+    XCTAssertFalse(locked.writesBlocked)
+    XCTAssertTrue(locked.settingsMatchDisk())
+  }
+
+  @MainActor
+  func testMissingTemplateIsReportedAndRepairable() throws {
+    let model = try makeModel()
+    try model.setTemplate(.text("keep"), for: "md")
+    model.snapshot.store.remove(try XCTUnwrap(model.templateIDs["md"]))
+    XCTAssertFalse(model.settingsMatchDisk())
+    XCTAssertEqual(model.snapshot.summaries()["md"]?.failed, true)
+    XCTAssertThrowsError(try model.backup()) { error in
+      XCTAssertTrue(error.localizedDescription.contains("Markdown"))
+    }
+    try model.setTemplate(nil, for: "md")
+    XCTAssertTrue(model.settingsMatchDisk())
+  }
+
+  @MainActor
+  func testUndoImportFromLocalCopy() async throws {
+    let model = try makeModel()
+    try await model.saveTemplateInBackground(.text("before"), for: "md")
+    let before = try model.backup()
+    try await model.saveTemplateInBackground(.text("after"), for: "md")
+    try await model.restoreInBackground(before)
+    let url = model.snapshot.rollbackURL
+    let saved = try SettingsBackup.decode(Data(contentsOf: url))
+    XCTAssertEqual(saved.templates["md"], .text("after"))
+    try await model.restoreInBackground(saved)
+    XCTAssertEqual(try model.template(for: "md"), .text("after"))
+    XCTAssertEqual(
+      try SettingsBackup.decode(Data(contentsOf: url)).templates["md"], .text("before"))
+  }
+
+  @MainActor
+  func testFourFullSizeTemplatesFitAndFifthIsRejected() throws {
+    let model = try makeModel()
+    let types = model.templateTypes.filter { $0.bundledTemplateExtension == nil }
+    for (index, type) in types.prefix(4).enumerated() {
+      try model.setTemplate(
+        .file(Data(repeating: UInt8(index), count: FileTemplate.maxFileBytes)), for: type.id)
+    }
+    let data = try model.backup().encoded()
+    XCTAssertLessThanOrEqual(data.count, SettingsBackup.packageLimit)
+    XCTAssertEqual(try SettingsBackup.decode(data).templates.count, 4)
+    XCTAssertThrowsError(try model.setTemplate(.text("extra"), for: types[4].id))
+    XCTAssertEqual(model.templateIDs.count, 4)
+  }
+
+  func testMalformedOfficeArchiveAndLargeUTF8() throws {
+    let word = try XCTUnwrap(BetterMenuShared.supportedFileTypes.first { $0.id == "docx" })
+    let fake = Data([80, 75, 3, 4]) + Data("word/document.xml".utf8)
+    XCTAssertThrowsError(try FileTemplate.file(fake).validate(for: word))
+    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .appendingPathComponent("BetterMenuFinderSync/Resources/Templates")
+    let files = try FileManager.default.contentsOfDirectory(
+      at: url, includingPropertiesForKeys: nil)
+    let original = try Data(contentsOf: XCTUnwrap(files.first { $0.pathExtension == "docx" }))
+    XCTAssertThrowsError(try FileTemplate.file(original.dropLast()).validate(for: word))
+    let text = Data("{{日期}}".utf8) + Data(repeating: 65, count: FileTemplate.maxTextBytes)
+    let input = directory.appendingPathComponent("large.log")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try text.write(to: input)
+    XCTAssertEqual(try FileTemplate.imported(from: input, for: .custom("log")), .file(text))
+  }
+}
+
+extension BetterMenuSettingsTests {
+  @MainActor
+  func testFinderFallbackAndColdStartOnCorruptSettings() throws {
+    let url = directory.appendingPathComponent("settings.plist")
+    let type = try XCTUnwrap(betterMenuFileTypes.first { $0.id == "md" })
+    let monitor = SettingsMonitor(settingsURL: url)
+    XCTAssertNil(try monitor.template(for: type))
+    let model = try makeModel()
+    try model.setTemplate(.text("saved"), for: type.id)
+    try Data("bad".utf8).write(to: url)
+    XCTAssertEqual(try monitor.template(for: type), .text("saved"))
+    try Data("bad".utf8).write(to: url.appendingPathExtension("lastgood"))
+    XCTAssertEqual(try monitor.template(for: type), .text("saved"))
+    let cold = SettingsMonitor(settingsURL: url)
+    XCTAssertThrowsError(try cold.template(for: type))
+    try model.setTemplate(.text("recovered"), for: type.id)
+    XCTAssertEqual(try cold.template(for: type), .text("recovered"))
+  }
+
+  @MainActor
+  func testFinderRefreshAfterReplacementDuringReattachment() throws {
+    let model = try makeModel()
+    try model.setTemplate(.text("first"), for: "md")
+    let url = model.snapshot.url
+    let monitor = SettingsMonitor(settingsURL: url)
+    let old = monitor.getCurrentSnapshot().templateIDs
+    let event = DispatchSemaphore(value: 0)
+    monitor.onSettingsChanged = { [weak monitor] in
+      _ = monitor?.getCurrentSnapshot()
+      event.signal()
+    }
+    let moved = directory.appendingPathExtension("old")
+    defer { try? FileManager.default.removeItem(at: moved) }
+    try FileManager.default.moveItem(at: directory, to: moved)
+    XCTAssertEqual(event.wait(timeout: .now() + 2), .success)
+    XCTAssertEqual(monitor.getCurrentSnapshot().templateIDs, old)
+    try model.setTemplate(.text("second"), for: "md")
+    XCTAssertEqual(event.wait(timeout: .now() + 3), .success)
+    XCTAssertEqual(monitor.getCurrentSnapshot().templateIDs, model.templateIDs)
+  }
+
+  @MainActor
+  func testPartialRecoveryRequiresConfirmationAndKeepsFullCopy() async throws {
+    let model = try makeModel()
+    try model.setTemplate(.text("broken"), for: "md")
+    try model.setTemplate(.text("available"), for: "txt")
+    let backup = try model.backup()
+    let full = try backup.encoded()
+    try full.write(to: model.snapshot.rollbackURL)
+    let missing = try XCTUnwrap(model.templateIDs["md"])
+    model.snapshot.store.remove(missing)
+    XCTAssertThrowsError(try model.backup())
+    XCTAssertThrowsError(try model.restore(backup))
+    let partial = try await model.restoreInBackground(backup, allowingMissing: ["md": missing])
+    XCTAssertTrue(partial)
+    XCTAssertEqual(try model.template(for: "md"), .text("broken"))
+    XCTAssertEqual(try Data(contentsOf: model.snapshot.rollbackURL), full)
+    let local = try SettingsBackup.decode(Data(contentsOf: model.snapshot.partialRollbackURL))
+    XCTAssertEqual(local.templates, ["txt": .text("available")])
+    XCTAssertTrue(model.settingsMatchDisk())
   }
 }

@@ -201,6 +201,17 @@ final class BetterMenuSettingsModel: ObservableObject {
     didSet { if !hasPendingChanges { cleanRetiredTemplates() } }
   }
   @Published private(set) var templateIDs: [String: String]
+  @Published private(set) var recoveryNotice: String?
+  @Published private(set) var writesBlocked = false
+  @Published var processingBackup = false
+  var hasTemplateDraft = false
+  var lastExport: Date? {
+    get { defaults.object(forKey: "lastExport") as? Date }
+    set { defaults.set(newValue, forKey: "lastExport") }
+  }
+  var snapshot: SettingsSnapshot {
+    SettingsSnapshot(settings: currentSettings, mode: displayMode.rawValue, url: settingsUrl)
+  }
   private var retiredTemplates = Set<String>()
   private var templateStore: TemplateStore { TemplateStore(settingsURL: settingsUrl) }
   @Published private(set) var saveError: String?
@@ -298,7 +309,22 @@ final class BetterMenuSettingsModel: ObservableObject {
       Self.oldPathCopyEnabledKey: true,
     ])
 
-    let sharedSettings = readSharedSettings(from: settingsUrl)
+    let mirror = settingsUrl.appendingPathExtension("lastgood")
+    let sharedSettings: SharedSettingsPayload
+    var blocked = false
+    var notice: String?
+    do {
+      sharedSettings = try checkedSettings(from: settingsUrl)
+    } catch {
+      let missing = (error as? CocoaError)?.code == .fileReadNoSuchFile
+      if let saved = try? checkedSettings(from: mirror) {
+        sharedSettings = saved
+        notice = "已从最近一次保存恢复配置。请检查文件模板。"
+      } else {
+        sharedSettings = .empty
+        blocked = !missing || FileManager.default.fileExists(atPath: mirror.path)
+      }
+    }
 
     templateIDs = sharedSettings.templateIDs
     self.launchAtLogin = launchAtLogin
@@ -353,8 +379,10 @@ final class BetterMenuSettingsModel: ObservableObject {
 
     appVersion =
       Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
+    writesBlocked = blocked
+    recoveryNotice = blocked ? "无法读取配置，已暂停保存。请从配置备份恢复。" : notice
     reconcileMenuOrder()
-    writeSharedSettings()
+    if !blocked { writeSharedSettings() }
   }
 
   deinit {
@@ -863,7 +891,12 @@ final class BetterMenuSettingsModel: ObservableObject {
   }
 
   func settingsMatchDisk() -> Bool {
-    let stored = readSharedSettings(from: settingsUrl)
+    guard !snapshot.summaries().values.contains(where: \.failed) else { return false }
+    return metadataMatchesDisk()
+  }
+
+  func metadataMatchesDisk() -> Bool {
+    guard let stored = try? checkedSettings(from: settingsUrl) else { return false }
     guard let types = stored.enabledFileTypes else { return false }
     return Set(types) == enabledFileTypes && stored.customExtensions == customExtensions
       && stored.actions == actions && stored.menuOrder == menuOrder
@@ -874,10 +907,39 @@ final class BetterMenuSettingsModel: ObservableObject {
     prewarmIcons(betterMenuFileTypes, customExtensions, actions.filter(\.isEnabled))
   }
 
+  func dismissRecoveryNotice() { recoveryNotice = nil }
+
+  private func updateMirror() {
+    do { try currentSettings.write(to: settingsUrl.appendingPathExtension("lastgood")) } catch {
+      recoveryNotice = "配置已保存，但无法更新恢复副本。请导出备份。"
+    }
+  }
+
+  /// 也保护运行中被破坏的文件。保留原件失败时不继续覆盖。
+  private func persist(_ settings: MenuSettings) throws {
+    do {
+      _ = try checkedSettings(from: settingsUrl)
+    } catch  where (error as? CocoaError)?.code != .fileReadNoSuchFile {
+      let attributes = try settingsUrl.resourceValues(forKeys: [
+        .isRegularFileKey, .isSymbolicLinkKey,
+      ])
+      guard attributes.isRegularFile == true, attributes.isSymbolicLink != true else { throw error }
+      try FileManager.default.copyItem(
+        at: settingsUrl,
+        to: settingsUrl.appendingPathExtension("damaged-" + UUID().uuidString))
+      if recoveryNotice == nil { recoveryNotice = "已保留损坏的文件，并从当前设置恢复配置。" }
+    } catch {
+      // 首次启动或配置已被移走。
+    }
+    try settings.write(to: settingsUrl)
+  }
+
   private func writeSharedSettings() {
+    guard !writesBlocked else { return }
     writeDebounceWorkItem = nil
     do {
-      try currentSettings.write(to: settingsUrl)
+      try persist(currentSettings)
+      updateMirror()
       cleanRetiredTemplates()
       if saveError != nil { saveError = nil }
       if hasPendingChanges { hasPendingChanges = false }
@@ -910,19 +972,36 @@ final class BetterMenuSettingsModel: ObservableObject {
   }
 
   func template(for id: String) throws -> FileTemplate? {
-    try templateIDs[id].map(templateStore.load)
+    guard let reference = templateIDs[id] else { return nil }
+    let value = try templateStore.load(reference)
+    if let type = templateTypes.first(where: { $0.id == id }) { try value.validate(for: type) }
+    return value
   }
 
   func setTemplate(_ template: FileTemplate?, for id: String) throws {
-    guard let type = templateTypes.first(where: { $0.id == id }) else {
-      throw TemplateError("该文件类型已移除。")
+    guard !writesBlocked else { throw TemplateError("请先恢复配置。") }
+    try commitTemplate(snapshot.stageTemplate(template, for: id), for: id)
+  }
+
+  func saveTemplateInBackground(_ template: FileTemplate?, for id: String) async throws {
+    guard !writesBlocked else { throw TemplateError("请先恢复配置。") }
+    let source = snapshot
+    let newID = try await Task.detached(priority: .userInitiated) {
+      try source.stageTemplate(template, for: id)
+    }.value
+    guard source.settings.templateIDs == templateIDs, templateTypes.contains(where: { $0.id == id })
+    else {
+      if let newID { templateStore.remove(newID) }
+      throw TemplateError("文件类型或模板已变化，请重试。")
     }
-    try template?.validate(for: type)
+    try commitTemplate(newID, for: id)
+  }
+
+  private func commitTemplate(_ newID: String?, for id: String) throws {
     var next = currentSettings
-    let newID = try template.map(templateStore.save)
     next.templateIDs[id] = newID
     do {
-      try next.write(to: settingsUrl)
+      try persist(next)
     } catch {
       if let newID { templateStore.remove(newID) }
       throw error
@@ -932,37 +1011,62 @@ final class BetterMenuSettingsModel: ObservableObject {
     finishCommit()
   }
 
-  func backup() throws -> SettingsBackup {
-    var settings = currentSettings
-    settings.templateIDs = [:]
-    var files: [String: FileTemplate] = [:]
-    var bytes = 0
-    for (id, reference) in templateIDs {
-      let template = try templateStore.load(reference)
-      bytes += template.byteCount
-      guard bytes <= SettingsBackup.maxBytes else { throw TemplateError("模板总大小超过 64 MB。") }
-      files[id] = template
-    }
-    return SettingsBackup(settings: settings, displayMode: displayMode.rawValue, templates: files)
-  }
+  func backup() throws -> SettingsBackup { try snapshot.backup() }
 
   func restore(_ backup: SettingsBackup) throws {
-    try backup.validate()
-    guard let mode = BetterMenuDisplayMode(rawValue: backup.displayMode) else {
-      throw TemplateError("图标位置无效。")
+    let source = snapshot
+    try commit(
+      source.stage(backup, preserveCurrent: !writesBlocked), from: source, mode: backup.displayMode)
+  }
+
+  @discardableResult
+  func restoreInBackground(_ backup: SettingsBackup, allowingMissing: [String: String] = [:])
+    async throws -> Bool
+  {
+    let source = snapshot
+    let preserve = !writesBlocked
+    let next = try await Task.detached(priority: .userInitiated) {
+      try source.stage(backup, preserveCurrent: preserve, allowingMissing: allowingMissing)
+    }.value
+    try commit(next, from: source, mode: backup.displayMode)
+    return !next.skipped.isEmpty
+  }
+
+  private func commit(
+    _ staged: SettingsSnapshot.StagedRestore, from source: SettingsSnapshot, mode raw: String
+  ) throws {
+    let next = staged.settings
+    let manager = FileManager.default
+    let destination = staged.skipped.isEmpty ? source.rollbackURL : source.partialRollbackURL
+    let previous = destination.appendingPathExtension(UUID().uuidString)
+    var installed = false
+    var savedPrevious = false
+    defer {
+      if let url = staged.localCopy { try? manager.removeItem(at: url) }
     }
-    var next = backup.settings
-    // 暂存所有文件，磁盘提交成功之前不改动界面、撤销状态和本机偏好。
+    guard let mode = BetterMenuDisplayMode(rawValue: raw) else { throw TemplateError("图标位置无效。") }
     do {
-      for (id, template) in backup.templates {
-        next.templateIDs[id] = try templateStore.save(template)
+      guard source == snapshot else { throw TemplateError("当前配置已变化，请重试。") }
+      if let url = staged.localCopy {
+        if manager.fileExists(atPath: destination.path) {
+          try manager.moveItem(at: destination, to: previous)
+          savedPrevious = true
+        }
+        try manager.moveItem(at: url, to: destination)
+        installed = true
       }
-      try next.write(to: settingsUrl)
+      try persist(next)
+      if savedPrevious { try? manager.removeItem(at: previous) }
     } catch {
+      if installed { try? manager.removeItem(at: destination) }
+      if savedPrevious { try? manager.moveItem(at: previous, to: destination) }
       for reference in next.templateIDs.values { templateStore.remove(reference) }
       throw error
     }
-    retiredTemplates.formUnion(templateIDs.values)
+    writesBlocked = false
+    recoveryNotice = nil
+    // 无法读取的原件保留在磁盘上，不随可恢复模板一同清理。
+    retiredTemplates.formUnion(templateIDs.filter { !staged.skipped.contains($0.key) }.values)
     templateIDs = next.templateIDs
     enabledFileTypes = Set(next.enabledFileTypes)
     customExtensions = next.customExtensions
@@ -975,6 +1079,7 @@ final class BetterMenuSettingsModel: ObservableObject {
   }
 
   private func finishCommit() {
+    updateMirror()
     writeDebounceWorkItem?.cancel()
     writeDebounceWorkItem = nil
     hasPendingChanges = false

@@ -443,10 +443,7 @@ final class FinderSync: FIFinderSync {
     }
 
     do {
-      let templateID = settingsMonitor.getCurrentSnapshot().templateIDs[definition.id]
-      let template = try templateID.map {
-        try TemplateStore(settingsURL: BetterMenuShared.sharedSettingsUrl).load($0)
-      }
+      let template = try settingsMonitor.template(for: definition)
       let createdFileUrl = try FileCreator.createFile(
         from: definition,
         at: directory,

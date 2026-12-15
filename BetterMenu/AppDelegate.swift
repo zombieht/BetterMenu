@@ -151,6 +151,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    if settingsModel.processingBackup {
+      showMainWindow()
+      return .terminateCancel
+    }
+    if settingsModel.hasTemplateDraft {
+      let alert = NSAlert()
+      alert.messageText = "放弃未保存的模板修改并退出？"
+      alert.addButton(withTitle: "继续编辑")
+      alert.addButton(withTitle: "放弃并退出").hasDestructiveAction = true
+      guard alert.runModal() == .alertSecondButtonReturn else {
+        showMainWindow()
+        return .terminateCancel
+      }
+    }
     settingsModel.flushPendingSettings()
     if settingsModel.saveError != nil {
       let alert = NSAlert()

@@ -5,6 +5,9 @@ import SwiftUI
 
 struct FileTypesPage: View {
   let proxy: ScrollViewProxy
+  @Binding var customExtension: String
+  @Binding var adding: Bool
+  @Binding var search: String
   @State private var wide = false
   @State private var editingTemplate: FileDefinition?
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -33,8 +36,11 @@ struct FileTypesPage: View {
         }
       }
       layout {
-        FileTypesCard(editingTemplate: $editingTemplate)
-          .frame(minWidth: wide ? Self.formatsWidth : nil, maxWidth: .infinity)
+        FileTypesCard(
+          editingTemplate: $editingTemplate, customExtension: $customExtension, adding: $adding,
+          search: $search
+        )
+        .frame(minWidth: wide ? Self.formatsWidth : nil, maxWidth: .infinity)
         MenuPreviewCard(backToFormats: wide ? nil : { jump(to: .top) })
           .frame(width: wide ? Self.previewWidth : nil)
           .id(SettingsScrollTarget.menuPreview)
@@ -59,10 +65,10 @@ struct FileTypesPage: View {
 struct FileTypesCard: View {
   @Binding var editingTemplate: FileDefinition?
   @EnvironmentObject private var model: BetterMenuSettingsModel
-  @State private var customExtension = ""
-  @State private var adding = false
+  @Binding var customExtension: String
+  @Binding var adding: Bool
   @FocusState private var editingSuffix: Bool
-  @State private var search = ""
+  @Binding var search: String
   private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -81,7 +87,11 @@ struct FileTypesCard: View {
     SettingsSection {
       SettingsSearchField(text: $search, prompt: "搜索格式或后缀")
       if types.isEmpty && suffixes.isEmpty {
-        Text("没有匹配的文件类型").foregroundStyle(.secondary)
+        ContentUnavailableView {
+          Label("没有匹配的格式", systemImage: "magnifyingglass")
+        } actions: {
+          Button("清除搜索") { search = "" }
+        }
       }
       if !types.isEmpty {
         HStack {
@@ -122,19 +132,20 @@ struct FileTypesCard: View {
           }
         }
 
-        Divider()
+        if query.isEmpty || !suffixes.isEmpty || adding { Divider() }
       }
-
-      HStack {
-        Text("自定义后缀").font(.headline)
-        Spacer()
-        Button(adding ? "取消" : "添加后缀", systemImage: adding ? "xmark" : "plus") {
-          adding.toggle()
-          customExtension = ""
+      if query.isEmpty || !suffixes.isEmpty || adding {
+        HStack {
+          Text("自定义后缀").font(.headline)
+          Spacer()
+          Button(adding ? "取消" : "添加后缀", systemImage: adding ? "xmark" : "plus") {
+            adding.toggle()
+            customExtension = ""
+          }
+          .buttonStyle(.plain).labelStyle(.iconOnly)
+          .frame(width: 20, height: 20)
+          .help(adding ? "取消添加" : "添加后缀")
         }
-        .buttonStyle(.plain).labelStyle(.iconOnly)
-        .frame(width: 20, height: 20)
-        .help(adding ? "取消添加" : "添加后缀")
       }
       if adding {
         HStack(spacing: 8) {
@@ -286,6 +297,10 @@ struct CustomExtensionTag: View {
 
   var body: some View {
     HStack(spacing: 4) {
+      if model.templateIDs[BetterMenuShared.customMenuId(for: fileExtension)] != nil {
+        Image(systemName: "doc.text.fill").font(.caption).foregroundStyle(Color.accentColor)
+          .accessibilityLabel("已自定义模板")
+      }
       Button(".\(fileExtension)") {
         draft = fileExtension
         editing = true

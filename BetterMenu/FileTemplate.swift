@@ -1,4 +1,5 @@
 import Foundation
+import zlib
 
 struct TemplateError: LocalizedError {
   let message: String
@@ -45,8 +46,7 @@ enum FileTemplate: Codable, Equatable, Sendable {
         let entry = [
           "docx": "word/document.xml", "xlsx": "xl/workbook.xml", "pptx": "ppt/presentation.xml",
         ][ext]
-        guard data.starts(with: [0x50, 0x4b, 3, 4]), let entry,
-          data.range(of: Data(entry.utf8)) != nil
+        guard let entry, OfficePackage(data: data).containsDocument(entry)
         else {
           throw TemplateError("请选择有效的 .\(ext) 文档。")
         }
@@ -138,5 +138,108 @@ struct TemplateStore {
 
   func remove(_ id: String) {
     try? FileManager.default.removeItem(at: url(id))
+  }
+}
+
+/// 仅读取 OOXML 的内容类型表和主文档。限制解压大小，不将归档路径写入磁盘。
+private struct OfficePackage {
+  let data: Data
+
+  private func number(_ offset: Int, bytes: Int = 2) -> Int {
+    guard offset >= 0, offset + bytes <= data.count else { return -1 }
+    return (0..<bytes).reduce(0) { $0 | Int(data[data.startIndex + offset + $1]) << (8 * $1) }
+  }
+
+  func containsDocument(_ name: String) -> Bool {
+    guard data.count >= 22, number(0, bytes: 4) == 0x0403_4b50,
+      let end = stride(from: data.count - 22, through: max(0, data.count - 65557), by: -1)
+        .first(where: {
+          number($0, bytes: 4) == 0x0605_4b50 && $0 + 22 + number($0 + 20) == data.count
+        })
+    else { return false }
+    var offset = number(end + 16, bytes: 4)
+    guard offset + number(end + 12, bytes: 4) == end else { return false }
+    var required = Set(["[Content_Types].xml", name])
+    for _ in 0..<number(end + 10) {
+      guard offset + 46 <= end, number(offset, bytes: 4) == 0x0201_4b50 else { return false }
+      let start = offset + 46
+      let finish = start + number(offset + 28)
+      let next = finish + number(offset + 30) + number(offset + 32)
+      guard next <= end else { return false }
+      let path = String(decoding: data.dropFirst(start).prefix(finish - start), as: UTF8.self)
+      if required.remove(path) != nil {
+        guard checkXML(at: offset, path: path, directory: number(end + 16, bytes: 4)) else {
+          return false
+        }
+      }
+      offset = next
+    }
+    return offset == end && required.isEmpty
+  }
+
+  private func checkXML(at index: Int, path: String, directory: Int) -> Bool {
+    let local = number(index + 42, bytes: 4)
+    let size = number(index + 24, bytes: 4)
+    let method = number(index + 10)
+    guard local + 30 <= directory, number(local, bytes: 4) == 0x0403_4b50,
+      number(local + 8) == method, number(local + 6) & 1 == 0,
+      size > 0, size <= 32 * 1024 * 1024
+    else { return false }
+    let length = number(local + 26)
+    let start = local + 30 + length + number(local + 28)
+    let compressed = number(index + 20, bytes: 4)
+    guard start + compressed <= directory,
+      data.dropFirst(local + 30).prefix(length).elementsEqual(path.utf8)
+    else { return false }
+    var xml = Data()
+    switch method {
+    case 0 where compressed == size:
+      xml = Data(data.dropFirst(start).prefix(size))
+    case 8:
+      var stream = z_stream()
+      guard
+        inflateInit2_(&stream, -MAX_WBITS, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK
+      else { return false }
+      defer { inflateEnd(&stream) }
+      xml = Data(count: size)
+      let status = data.withUnsafeBytes { input in
+        xml.withUnsafeMutableBytes { output in
+          stream.next_in = UnsafeMutablePointer(
+            mutating: input.bindMemory(to: UInt8.self).baseAddress?.advanced(by: start))
+          stream.avail_in = uInt(compressed)
+          stream.next_out = output.bindMemory(to: UInt8.self).baseAddress
+          stream.avail_out = uInt(size)
+          return inflate(&stream, Z_FINISH)
+        }
+      }
+      guard status == Z_STREAM_END, stream.total_out == size, stream.total_in == compressed else {
+        return false
+      }
+    default: return false
+    }
+    let checksum = xml.withUnsafeBytes {
+      crc32(0, $0.bindMemory(to: UInt8.self).baseAddress, uInt(size))
+    }
+    guard checksum == number(index + 16, bytes: 4) else { return false }
+    let parser = XMLParser(data: xml)
+    parser.shouldProcessNamespaces = true
+    parser.shouldResolveExternalEntities = false
+    let root = DocumentRoot()
+    parser.delegate = root
+    let expected = [
+      "[Content_Types].xml": "Types", "word/document.xml": "document",
+      "xl/workbook.xml": "workbook", "ppt/presentation.xml": "presentation",
+    ]
+    return parser.parse() && root.name == expected[path]
+  }
+
+  private final class DocumentRoot: NSObject, XMLParserDelegate {
+    var name: String?
+    func parser(
+      _ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
+      qualifiedName qName: String?, attributes attributeDict: [String: String]
+    ) {
+      if name == nil { name = elementName }
+    }
   }
 }

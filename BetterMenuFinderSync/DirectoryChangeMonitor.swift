@@ -108,6 +108,8 @@ final class DirectoryChangeMonitor: @unchecked Sendable {
       state.isRunning
       && state.generation == generation
       && state.source == nil
+    // 重连间隙中的变更不会产生事件。新监听生效后再通知消费者刷新。
+    let notifyOnReconnect = shouldInstall && state.retryAttempt > 0 ? state.onChange : nil
     if shouldInstall {
       state.source = source
       state.retryAttempt = 0
@@ -120,6 +122,7 @@ final class DirectoryChangeMonitor: @unchecked Sendable {
       return
     }
     source.resume()
+    notifyOnReconnect?()
     logger.info("Started monitoring directory: \(self.directoryUrl.path, privacy: .public)")
   }
 

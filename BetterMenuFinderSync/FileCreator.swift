@@ -14,27 +14,23 @@ enum FileCreator {
     /// 执行物理文件的创建
     /// - Returns: 返回最终成功创建的文件路径 URL
     func create() throws -> URL {
-      let destination = try makeAvailableDestination()
-
       try template?.validate(for: definition)
-      let name = destination.lastPathComponent
-      let stem = definition.pathExtension.map { String(name.dropLast($0.count + 1)) } ?? name
-      let data = try template?.render(fileName: stem) ?? definition.contents(in: bundle)
-      try data.write(to: destination, options: .withoutOverwriting)
-      if definition.shouldBeExecutable {
-        try fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: destination.path)
-      }
-      return destination
-    }
-
-    /// 迭代替代计算出当前目录下不冲突的可用文件名 (如 "新建文件 2", "新建文件 3")
-    private func makeAvailableDestination() throws -> URL {
       for attempt in 1...999 {
         let suffix = attempt == 1 ? "" : " \(attempt)"
-        let candidate = makeDestinationUrl(fileName: "\(definition.baseName)\(suffix)")
-        if !fileManager.fileExists(atPath: candidate.path) {
-          return candidate
+        let stem = definition.baseName + suffix
+        let destination = makeDestinationUrl(fileName: stem)
+        // 预检查只用来跳过已存在的编号，最终以独占写入结果为准。
+        if fileManager.fileExists(atPath: destination.path) { continue }
+        let data = try template?.render(fileName: stem) ?? definition.contents(in: bundle)
+        do {
+          try data.write(to: destination, options: .withoutOverwriting)
+        } catch CocoaError.fileWriteFileExists {
+          continue
         }
+        if definition.shouldBeExecutable {
+          try fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: destination.path)
+        }
+        return destination
       }
       throw CocoaError(.fileWriteFileExists)
     }

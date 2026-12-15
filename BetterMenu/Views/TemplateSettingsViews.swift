@@ -6,8 +6,9 @@ import UniformTypeIdentifiers
 struct TemplatesPage: View {
   @EnvironmentObject private var model: BetterMenuSettingsModel
   @State private var selected: FileDefinition?
-  @State private var search = ""
-  @State private var onlyCustom = false
+  @Binding var search: String
+  @Binding var onlyCustom: Bool
+  @State private var summaries: [String: TemplateSummary] = [:]
   @State private var hovered: String?
 
   var body: some View {
@@ -41,6 +42,7 @@ struct TemplatesPage: View {
           LazyVStack(spacing: 0) {
             ForEach(types) { type in
               let custom = model.templateIDs[type.id] != nil
+              let info = summaries[type.id]
               Button {
                 selected = type
               } label: {
@@ -52,12 +54,17 @@ struct TemplatesPage: View {
                       .font(.caption).foregroundStyle(.secondary)
                   }
                   Spacer()
-                  Text(
-                    custom
-                      ? "已自定义"
-                      : type.bundledTemplateExtension != nil || type.text != nil ? "内置模板" : "空白文件"
-                  )
-                  .font(.callout).foregroundStyle(custom ? Color.accentColor : .secondary)
+                  if custom, let info {
+                    if info.failed {
+                      Label("模板不可用 · 修复", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.orange).font(.callout)
+                    } else {
+                      Text(info.title + " · " + formatBytes(info.contentBytes))
+                        .font(.callout).foregroundStyle(Color.accentColor)
+                    }
+                  } else {
+                    Text(custom ? "正在检查…" : "系统默认").font(.callout).foregroundStyle(.secondary)
+                  }
                   Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
                 }
@@ -82,6 +89,11 @@ struct TemplatesPage: View {
         }
       }
     }
+    .task(id: model.templateIDs) {
+      let source = model.snapshot
+      let result = await Task.detached(priority: .utility) { source.summaries() }.value
+      if !Task.isCancelled { summaries = result }
+    }
     .sheet(item: $selected) { type in TemplateEditor(type: type) }
   }
 }
@@ -101,13 +113,18 @@ struct TemplateEditor: View {
   @State private var confirmReset = false
   @State private var confirmDiscard = false
 
-  private var changed: Bool { draft != original || loadFailed }
+  @State private var replacement: FileTemplate?
+  @State private var working = true
+  private var changed: Bool { draft != original }
+  private var textBytes: Int { text.wrappedValue.utf8.count }
+  private var tooLarge: Bool { textBytes > FileTemplate.maxTextBytes }
   private var text: Binding<String> {
     Binding(
       get: {
         if case .text(let content) = draft { return content }
         return self.type.text ?? ""
-      }, set: { draft = .text($0) })
+      },
+      set: { draft = original == nil && !loadFailed && $0 == (type.text ?? "") ? nil : .text($0) })
   }
 
   var body: some View {
@@ -142,15 +159,28 @@ struct TemplateEditor: View {
           if changed { confirmDiscard = true } else { dismiss() }
         }.keyboardShortcut(.cancelAction)
         Button("保存模板") { save(draft) }
-          .keyboardShortcut(.defaultAction).disabled(!changed || draft == nil)
+          .keyboardShortcut(.defaultAction).disabled(!changed || draft == nil || tooLarge)
       }
     }
     .padding(22)
     .frame(width: 590)
-    .interactiveDismissDisabled(changed)
-    .onAppear {
+    .disabled(working)
+    .overlay { if working { ProgressView().controlSize(.small) } }
+    .interactiveDismissDisabled(changed || working)
+    .onChange(of: changed) { model.hasTemplateDraft = changed }
+    .task {
+      defer { working = false }
+      let source = model.snapshot
+      let type = type
       do {
-        original = try model.template(for: type.id)
+        original = try await Task.detached(priority: .userInitiated) {
+          guard let reference = source.settings.templateIDs[type.id] else {
+            return nil as FileTemplate?
+          }
+          let template = try source.store.load(reference)
+          try template.validate(for: type)
+          return template
+        }.value
         draft = original
       } catch {
         loadFailed = true
@@ -167,11 +197,23 @@ struct TemplateEditor: View {
       Button("继续编辑", role: .cancel) {}
       Button("放弃修改", role: .destructive) { dismiss() }
     }
+    .alert(
+      "替换未保存的修改？",
+      isPresented: Binding(
+        get: { replacement != nil },
+        set: { if !$0 { replacement = nil } }), presenting: replacement
+    ) { value in
+      Button("继续编辑", role: .cancel) {}
+      Button("替换草稿", role: .destructive) { replaceDraft(value) }
+    } message: { _ in
+      Text("导入文件会覆盖编辑中的内容，保存后才会更新模板。")
+    }
     .quickLookPreview($previewURL)
     .onChange(of: previewURL) { previous, current in
       if let previous, previous != current { try? FileManager.default.removeItem(at: previous) }
     }
     .onDisappear {
+      model.hasTemplateDraft = false
       if let previewURL { try? FileManager.default.removeItem(at: previewURL) }
     }
   }
@@ -210,8 +252,16 @@ struct TemplateEditor: View {
         Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 9)
       )
       .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(.quaternary) }
-      Text("新建时替换变量。文件名不含后缀，重名时包含自动编号。")
-        .font(.callout).foregroundStyle(.secondary)
+      HStack {
+        Text("文件名不含后缀，重名时包含自动编号。")
+        Spacer()
+        Text(
+          formatBytes(textBytes)
+            + (tooLarge
+              ? " · 已超出 1 MB" : " · 剩余 " + formatBytes(FileTemplate.maxTextBytes - textBytes))
+        )
+        .monospacedDigit().foregroundStyle(tooLarge ? Color.orange : .secondary)
+      }.font(.callout).foregroundStyle(.secondary)
     }
   }
 
@@ -238,7 +288,7 @@ struct TemplateEditor: View {
         } ?? "内置空白文档"
       )
       .font(.headline)
-      Text("新建时原样复制文件内容，无需保留源文件。").foregroundStyle(.secondary)
+      Text("原样复制，不替换变量。保存后无需保留源文件。").foregroundStyle(.secondary)
       Button("快速查看", action: showPreview)
     }
     .frame(maxWidth: .infinity, minHeight: 224)
@@ -248,15 +298,26 @@ struct TemplateEditor: View {
   private func chooseFile() {
     let panel = NSOpenPanel()
     panel.prompt = "导入"
-    panel.message = "导入同格式文件，最大 16 MB。UTF-8 文本可编辑并使用变量。"
+    panel.message = "最大 16 MB。仅 1 MB 以内的 UTF-8 文本支持编辑和变量，其他文件原样复制。"
     guard panel.runModal() == .OK, let url = panel.url else { return }
-    do {
-      let value = try FileTemplate.imported(from: url, for: type)
-      selection = nil
-      draft = value
-      preview = false
-      error = nil
-    } catch { self.error = error.localizedDescription }
+    working = true
+    let type = type
+    Task {
+      defer { working = false }
+      do {
+        let value = try await Task.detached(priority: .userInitiated) {
+          try FileTemplate.imported(from: url, for: type)
+        }.value
+        if changed && draft != value { replacement = value } else { replaceDraft(value) }
+      } catch { self.error = error.localizedDescription }
+    }
+  }
+
+  private func replaceDraft(_ value: FileTemplate) {
+    selection = nil
+    draft = value
+    preview = false
+    error = nil
   }
 
   private func showPreview() {
@@ -280,18 +341,40 @@ struct TemplateEditor: View {
   }
 
   private func save(_ value: FileTemplate?) {
-    do {
-      try model.setTemplate(value, for: type.id)
-      dismiss()
-    } catch { self.error = error.localizedDescription }
+    working = true
+    Task {
+      defer { working = false }
+      do {
+        try await model.saveTemplateInBackground(value, for: type.id)
+        dismiss()
+      } catch { self.error = error.localizedDescription }
+    }
   }
+}
+
+private func formatBytes(_ bytes: Int) -> String {
+  if bytes < 1024 { return "\(bytes) B" }
+  return ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .binary)
 }
 
 struct BackupPage: View {
   @EnvironmentObject private var model: BetterMenuSettingsModel
   @State private var pending: SettingsBackup?
+  @State private var templateChanges = ""
+  @State private var missingReferences: [String: String] = [:]
+  @State private var hasPartial = false
+  private var recoveryMessage: String {
+    if model.writesBlocked { return "当前配置不可读，无法生成完整副本。" }
+    if missingReferences.isEmpty { return "将自动保留一份导入前的本地副本。" }
+    let names = model.templateTypes.filter { missingReferences[$0.id] != nil }.map(\.title)
+    return "以下模板不可读：\(names.joined(separator: "、"))。继续将只备份可读取的内容，保留上一份完整副本，并替换当前配置。"
+  }
   @State private var message: String?
-  @State private var busy = false
+  @State private var exported: URL?
+  @State private var usage: Int?
+  @State private var broken = false
+  @State private var hasRollback = false
+  private var busy: Bool { model.processingBackup }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 20) {
@@ -301,7 +384,8 @@ struct BackupPage: View {
           SettingsSymbol(name: "square.and.arrow.up")
           SettingsRowHeader(title: "导出配置", subtitle: "将菜单、文件模板和图标位置保存为 .bettermenu 文件。")
           Spacer()
-          Button("导出…", action: exportBackup).buttonStyle(.borderedProminent).fixedSize()
+          Button("导出…", action: exportBackup).buttonStyle(.borderedProminent).fixedSize().disabled(
+            model.writesBlocked || broken)
         }
         Divider().padding(.leading, 46)
         HStack(spacing: 12) {
@@ -310,8 +394,22 @@ struct BackupPage: View {
           Spacer()
           Button("导入…", action: importBackup).fixedSize()
         }
+        if hasRollback {
+          Divider().padding(.leading, 46)
+          HStack(spacing: 12) {
+            SettingsSymbol(name: "clock.arrow.circlepath")
+            SettingsRowHeader(title: "导入前的副本", subtitle: "仅在本机保留最近一份，包含原有模板。")
+            Spacer()
+            Button("恢复…") { readBackup(model.snapshot.rollbackURL) }.fixedSize()
+          }
+        }
       }
       .disabled(busy)
+      if hasPartial {
+        Button("在访达中显示最近的部分副本") {
+          NSWorkspace.shared.activateFileViewerSelecting([model.snapshot.partialRollbackURL])
+        }.buttonStyle(.link)
+      }
       if busy { ProgressView("正在处理备份…").controlSize(.small) }
       VStack(alignment: .leading, spacing: 10) {
         Text("当前配置").font(.headline)
@@ -324,10 +422,43 @@ struct BackupPage: View {
             summary("自定义模板", count: model.templateIDs.count)
           }
           .fixedSize(horizontal: false, vertical: true)
+          Divider()
+          if broken {
+            Label("模板不可用，请到文件模板页修复后再备份。", systemImage: "exclamationmark.triangle")
+              .foregroundStyle(.orange)
+          } else if let usage {
+            let fraction = Double(usage) / Double(SettingsBackup.maxBytes)
+            VStack(spacing: 7) {
+              HStack {
+                Text("模板容量")
+                Spacer()
+                Text(formatBytes(usage) + " / 64 MB").monospacedDigit()
+              }
+              ProgressView(value: min(1, fraction)).tint(
+                fraction >= 0.9 ? Color.orange : .accentColor)
+              if fraction >= 0.9 {
+                Text(fraction > 1 ? "已超出容量，请先精简模板。" : "容量即将用完，请留意新模板大小。").foregroundStyle(.orange)
+              }
+            }.font(.callout)
+          }
+          HStack {
+            Text("最近导出")
+            Spacer()
+            Text(model.lastExport?.formatted(date: .abbreviated, time: .shortened) ?? "尚未导出")
+          }.font(.callout).foregroundStyle(.secondary)
         }
         Label("备份包含未加密的模板原文。登录启动和系统授权仅保留在本机。", systemImage: "info.circle")
           .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       }
+    }
+    .task(id: model.templateIDs) {
+      let source = model.snapshot
+      hasRollback = FileManager.default.fileExists(atPath: source.rollbackURL.path)
+      hasPartial = FileManager.default.fileExists(atPath: source.partialRollbackURL.path)
+      let details = await Task.detached(priority: .utility) { source.summaries() }.value
+      guard !Task.isCancelled else { return }
+      usage = details.values.reduce(0) { $0 + $1.bytes }
+      broken = details.values.contains(where: \.failed)
     }
     .alert(
       "替换当前配置？", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
@@ -335,24 +466,51 @@ struct BackupPage: View {
     ) { backup in
       Button("取消", role: .cancel) {}
       Button("替换配置", role: .destructive) {
-        do {
-          try model.restore(backup)
-          message = "已恢复菜单设置和 \(backup.templates.count) 个模板。"
-        } catch { message = "恢复失败：\(error.localizedDescription)" }
+        model.processingBackup = true
+        Task {
+          defer { model.processingBackup = false }
+          do {
+            let partial = try await model.restoreInBackground(
+              backup, allowingMissing: missingReferences)
+            if partial { hasPartial = true }
+            hasRollback = FileManager.default.fileExists(atPath: model.snapshot.rollbackURL.path)
+            message =
+              "已恢复菜单设置和 \(backup.templates.count) 个模板。" + (partial ? "导入前可读取的内容已另存为部分副本。" : "")
+          } catch { message = "恢复失败：\(error.localizedDescription)" }
+        }
       }
     } message: { backup in
       let settings = backup.settings
       let missingTerminal = !model.installedTerminals.contains { $0.id == settings.terminalType }
       let hidden = backup.displayMode == BetterMenuDisplayMode.hiddenBoth.rawValue
+      let current = model.snapshot.settings
+      let changes = [
+        current.actions == settings.actions
+          ? "右键操作不变" : "右键操作、开关或顺序将更新（\(current.actions.count) → \(settings.actions.count) 项）",
+        "已启用格式  \(current.enabledFileTypes.count) → \(settings.enabledFileTypes.count)",
+        "自定义后缀  \(current.customExtensions.count) → \(settings.customExtensions.count)",
+        "自定义模板  \(current.templateIDs.count) → \(backup.templates.count)",
+        templateChanges,
+        current.menuOrder == settings.menuOrder ? "文件排序不变" : "文件排序将更新",
+        "终端  \(current.terminalType) → \(settings.terminalType)",
+        "图标  \(model.displayMode.title) → \(BetterMenuDisplayMode(rawValue: backup.displayMode)?.title ?? "")",
+      ].joined(separator: "\n")
       Text(
-        "将替换右键操作（\(settings.actions.count) 项）、文件类型、排序、终端、图标位置和全部模板（\(backup.templates.count) 个）。登录启动及系统授权保持不变。请只导入可信备份，建议先导出现有配置。"
+        changes + "\n\n" + recoveryMessage
+          + "请只导入可信备份。"
           + (missingTerminal ? "本机未检测到备份指定的终端，导入后可在右键菜单中更换。" : "")
           + (hidden ? "导入后菜单栏和 Dock 图标都会隐藏，可重新打开应用进入设置。" : ""))
     }
     .alert(
       "配置备份", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })
     ) {
-      Button("好") {}
+      if let url = exported {
+        Button("在访达中显示") {
+          NSWorkspace.shared.activateFileViewerSelecting([url])
+          exported = nil
+        }
+      }
+      Button("好") { exported = nil }
     } message: {
       Text(message ?? "")
     }
@@ -375,17 +533,19 @@ struct BackupPage: View {
     panel.nameFieldStringValue = "BetterMenu.bettermenu"
     panel.message = "备份包含所有自定义模板的原始内容，请妥善保管。"
     guard panel.runModal() == .OK, let url = panel.url else { return }
-    busy = true
+    model.processingBackup = true
     Task {
-      defer { busy = false }
+      defer { model.processingBackup = false }
       do {
         guard url.pathExtension.lowercased() == "bettermenu" else {
           throw TemplateError("请保留 .bettermenu 后缀。")
         }
-        let backup = try model.backup()
+        let source = model.snapshot
         try await Task.detached(priority: .userInitiated) {
-          try backup.encoded().write(to: url, options: .atomic)
+          try source.backup().encoded().write(to: url, options: .atomic)
         }.value
+        model.lastExport = Date()
+        exported = url
         message = "已导出到「\(url.lastPathComponent)」。"
       } catch { message = "导出失败：\(error.localizedDescription)" }
     }
@@ -396,14 +556,33 @@ struct BackupPage: View {
     panel.prompt = "读取备份"
     panel.message = "选择 BetterMenu 导出的 .bettermenu 文件。"
     guard panel.runModal() == .OK, let url = panel.url else { return }
-    busy = true
+    readBackup(url)
+  }
+
+  private func readBackup(_ url: URL) {
+    model.processingBackup = true
     Task {
-      defer { busy = false }
+      defer { model.processingBackup = false }
       do {
-        pending = try await Task.detached(priority: .userInitiated) {
-          try SettingsBackup.decode(
-            FileTemplate.readRegularFile(url, limit: SettingsBackup.maxBytes))
+        let source = model.snapshot
+        let (backup, changes, missing) = try await Task.detached(priority: .userInitiated) {
+          let backup = try SettingsBackup.decode(
+            FileTemplate.readRegularFile(url, limit: SettingsBackup.packageLimit))
+          let oldIDs = Set(source.settings.templateIDs.keys)
+          let newIDs = Set(backup.templates.keys)
+          let replaced = oldIDs.intersection(newIDs).filter { id in
+            guard let ref = source.settings.templateIDs[id] else { return false }
+            return (try? source.store.load(ref)) != backup.templates[id]
+          }
+          let changes =
+            "新增 \(newIDs.subtracting(oldIDs).count) · 替换 \(replaced.count) · 移除 \(oldIDs.subtracting(newIDs).count)"
+          let summaries = source.summaries()
+          let missing = source.settings.templateIDs.filter { summaries[$0.key]?.failed == true }
+          return (backup, changes, missing)
         }.value
+        missingReferences = missing
+        templateChanges = changes
+        pending = backup
       } catch { message = "读取失败：\(error.localizedDescription)" }
     }
   }

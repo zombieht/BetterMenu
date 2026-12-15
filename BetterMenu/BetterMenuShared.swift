@@ -453,46 +453,65 @@ struct SharedSettingsPayload {
 /// 统一从共享 plist 读取并序列化当前配置。
 func readSharedSettings(from url: URL = BetterMenuShared.sharedSettingsUrl) -> SharedSettingsPayload
 {
-  let emptyPayload = SharedSettingsPayload(
-    enabledFileTypes: nil,
-    customExtensions: nil,
-    menuOrder: nil,
-    oldTerminalDirectEnabled: nil,
-    oldPathCopyEnabled: nil,
-    terminalType: nil,
-    actions: nil
-  )
+  (try? checkedSettings(from: url))
+    ?? (try? checkedSettings(from: url.appendingPathExtension("lastgood"))) ?? .empty
+}
 
+extension SharedSettingsPayload {
+  static let empty = SharedSettingsPayload(
+    enabledFileTypes: nil, customExtensions: nil, menuOrder: nil,
+    oldTerminalDirectEnabled: nil, oldPathCopyEnabled: nil, terminalType: nil, actions: nil)
+}
+
+/// 允许旧版缺少字段，但拒绝字段类型错误及部分解码的配置。
+func checkedSettings(from url: URL) throws -> SharedSettingsPayload {
+  let data = try Data(contentsOf: url)
   guard
-    let data = try? Data(contentsOf: url),
-    let payload = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)
+    let payload = try PropertyListSerialization.propertyList(from: data, format: nil)
       as? [String: Any]
   else {
-    return emptyPayload
+    throw CocoaError(.fileReadCorruptFile)
   }
-
-  let parsedActions: [FinderAction]? = (payload["actions"] as? [[String: Any]])?.compactMap {
-    dict in
-    guard
-      let id = dict["id"] as? String,
-      let title = dict["title"] as? String,
-      let iconName = dict["iconName"] as? String,
-      let isEnabled = dict["isEnabled"] as? Bool
-    else {
-      return nil
-    }
-    return FinderAction(id: id, title: title, iconName: iconName, isEnabled: isEnabled)
+  func field<T>(_ key: String) throws -> T? {
+    guard let value = payload[key] else { return nil }
+    guard let typed = value as? T else { throw CocoaError(.fileReadCorruptFile) }
+    return typed
   }
-
+  let actions: [[String: Any]]? = try field("actions")
+  let parsedActions = try actions?.map { dict -> FinderAction in
+    guard let id = dict["id"] as? String, let title = dict["title"] as? String,
+      let iconName = dict["iconName"] as? String, let enabled = dict["isEnabled"] as? Bool
+    else { throw CocoaError(.fileReadCorruptFile) }
+    return FinderAction(id: id, title: title, iconName: iconName, isEnabled: enabled)
+  }
+  let suffixes: [String]? = try field(BetterMenuShared.customExtensionsKey)
+  let references: [String: String] = try field("templateIDs") ?? [:]
+  let typeIDs = Set(
+    BetterMenuShared.supportedFileTypes.map(\.id)
+      + (suffixes ?? []).map(BetterMenuShared.customMenuId(for:)))
+  guard Set(suffixes ?? []).count == (suffixes ?? []).count,
+    Set(parsedActions?.map(\.id) ?? []).count == (parsedActions ?? []).count,
+    references.keys.allSatisfy(typeIDs.contains),
+    references.values.allSatisfy({ UUID(uuidString: $0)?.uuidString == $0 })
+  else { throw CocoaError(.fileReadCorruptFile) }
+  let knownKeys = [
+    "enabledFileTypes", "customExtensions", "menuOrder", "actions", "terminalType",
+    "terminalDirectEnabled", "pathCopyEnabled",
+  ]
+  guard !Set(payload.keys).isDisjoint(with: knownKeys),
+    payload["templateIDs"] == nil
+      || ["enabledFileTypes", "customExtensions", "menuOrder", "terminalType", "actions"]
+        .allSatisfy({ payload[$0] != nil })
+  else { throw CocoaError(.fileReadCorruptFile) }
   return SharedSettingsPayload(
-    enabledFileTypes: payload[BetterMenuShared.enabledFileTypesKey] as? [String],
-    customExtensions: payload[BetterMenuShared.customExtensionsKey] as? [String],
-    menuOrder: payload[BetterMenuShared.menuOrderKey] as? [String],
-    oldTerminalDirectEnabled: payload[BetterMenuShared.oldTerminalDirectEnabledKey] as? Bool,
-    oldPathCopyEnabled: payload[BetterMenuShared.oldPathCopyEnabledKey] as? Bool,
-    terminalType: payload[BetterMenuShared.terminalTypeKey] as? String,
+    enabledFileTypes: try field(BetterMenuShared.enabledFileTypesKey),
+    customExtensions: suffixes,
+    menuOrder: try field(BetterMenuShared.menuOrderKey),
+    oldTerminalDirectEnabled: try field(BetterMenuShared.oldTerminalDirectEnabledKey),
+    oldPathCopyEnabled: try field(BetterMenuShared.oldPathCopyEnabledKey),
+    terminalType: try field(BetterMenuShared.terminalTypeKey),
     actions: parsedActions,
-    templateIDs: payload["templateIDs"] as? [String: String] ?? [:]
+    templateIDs: references
   )
 }
 

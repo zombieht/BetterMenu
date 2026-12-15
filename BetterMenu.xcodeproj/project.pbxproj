@@ -52,6 +52,7 @@
 		B20000000000000000000005 /* FileTransferOperations.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000641 /* FileTransferOperations.swift */; };
 		B20000000000000000000006 /* FileCreator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000721 /* FileCreator.swift */; };
 		B20000000000000000000007 /* DirectoryChangeMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000731 /* DirectoryChangeMonitor.swift */; };
+		B2000000000000000000000F /* SettingsMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000701 /* SettingsMonitor.swift */; };
 		B20000000000000000000008 /* BetterMenuSettingsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000200 /* BetterMenuSettingsModel.swift */; };
 		C93000000000000000000002 /* SettingsBackup.swift in Sources */ = {isa = PBXBuildFile; fileRef = C93000000000000000000001 /* SettingsBackup.swift */; };
 		B20000000000000000000009 /* TerminalApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000400 /* TerminalApp.swift */; };
@@ -467,6 +468,7 @@
 				B20000000000000000000005 /* FileTransferOperations.swift in Sources */,
 				B20000000000000000000006 /* FileCreator.swift in Sources */,
 				B20000000000000000000007 /* DirectoryChangeMonitor.swift in Sources */,
+				B2000000000000000000000F /* SettingsMonitor.swift in Sources */,
 				B20000000000000000000008 /* BetterMenuSettingsModel.swift in Sources */,
 				C93000000000000000000002 /* SettingsBackup.swift in Sources */,
 				B20000000000000000000009 /* TerminalApp.swift in Sources */,
@@ -497,7 +499,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 29;
+				CURRENT_PROJECT_VERSION = 30;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = BetterMenu/Info.plist;
@@ -506,7 +508,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 2.0.9;
+				MARKETING_VERSION = 2.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.zombie.BetterMenu;
 				PRODUCT_NAME = BetterMenu;
 				SWIFT_VERSION = 6.0;
@@ -521,7 +523,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 29;
+				CURRENT_PROJECT_VERSION = 30;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = BetterMenu/Info.plist;
@@ -530,7 +532,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 2.0.9;
+				MARKETING_VERSION = 2.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.zombie.BetterMenu;
 				PRODUCT_NAME = BetterMenu;
 				SWIFT_VERSION = 6.0;
@@ -544,7 +546,7 @@
 				CODE_SIGN_ENTITLEMENTS = BetterMenuFinderSync/BetterMenuFinderSync.entitlements;
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 29;
+				CURRENT_PROJECT_VERSION = 30;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = BetterMenuFinderSync/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -553,7 +555,7 @@
 					"@executable_path/../../../../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 2.0.9;
+				MARKETING_VERSION = 2.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.zombie.BetterMenu.FinderSync;
 				PRODUCT_NAME = BetterMenuFinderSync;
 				SKIP_INSTALL = YES;
@@ -569,7 +571,7 @@
 				CODE_SIGN_ENTITLEMENTS = BetterMenuFinderSync/BetterMenuFinderSync.entitlements;
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 29;
+				CURRENT_PROJECT_VERSION = 30;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = BetterMenuFinderSync/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -578,7 +580,7 @@
 					"@executable_path/../../../../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 2.0.9;
+				MARKETING_VERSION = 2.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.zombie.BetterMenu.FinderSync;
 				PRODUCT_NAME = BetterMenuFinderSync;
 				SKIP_INSTALL = YES;

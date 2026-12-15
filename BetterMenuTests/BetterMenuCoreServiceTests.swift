@@ -627,3 +627,23 @@ private final class DirectoryMonitorTestSignal: @unchecked Sendable {
     expectation.fulfill()
   }
 }
+
+extension BetterMenuCoreServiceTests {
+  func testConcurrentCreationPreservesExistingFileAndRendersFinalNames() throws {
+    let directory = try makeTemporaryDirectory()
+    let type = FileDefinition.custom("tar.gz")
+    let first = directory.appendingPathComponent(type.baseName + ".tar.gz")
+    try Data("keep".utf8).write(to: first)
+    DispatchQueue.concurrentPerform(iterations: 48) { _ in
+      do {
+        let file = try FileCreator.createFile(
+          from: type, at: directory, bundle: .main,
+          template: .text("{{文件名}}"))
+        let data = try Data(contentsOf: file)
+        XCTAssertEqual(data, Data(file.lastPathComponent.dropLast(7).utf8))
+      } catch { XCTFail("并发新建失败：\(error)") }
+    }
+    XCTAssertEqual(try Data(contentsOf: first), Data("keep".utf8))
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path).count, 49)
+  }
+}

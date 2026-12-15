@@ -46,7 +46,18 @@ enum SettingsScrollTarget {
   case menuPreview
 }
 
+private final class PageOffsets {
+  var values: [SettingsPage: CGFloat] = [:]
+}
+
 struct BetterMenuSettingsView: View {
+  @State private var formatQuery = ""
+  @State private var suffixDraft = ""
+  @State private var addingSuffix = false
+  @State private var templateQuery = ""
+  @State private var customOnly = false
+  @State private var offsets = PageOffsets()
+  @State private var position = ScrollPosition()
   @ObservedObject private var model: BetterMenuSettingsModel
   @State private var selection: SettingsPage?
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -61,12 +72,16 @@ struct BetterMenuSettingsView: View {
   var body: some View {
     HStack(spacing: 0) {
       sidebar
+        .disabled(model.processingBackup)
         .frame(width: sidebarWidth)
         .fixedSize(horizontal: true, vertical: false)
       Divider()
+      let current = selection ?? .general
+      let savedY = offsets.values[current] ?? 0
       ScrollViewReader { proxy in
         ScrollView {
           selectedPage(proxy)
+            .disabled(model.processingBackup || (model.writesBlocked && current != .backup))
             .padding(.horizontal, 28)
             .padding(.top, 38)
             .padding(.bottom, 28)
@@ -75,13 +90,38 @@ struct BetterMenuSettingsView: View {
             .frame(maxWidth: .infinity, alignment: .center)
         }
         .coordinateSpace(name: "settingsDetail")
+        .scrollPosition($position)
+        .task {
+          position = ScrollPosition()
+          guard savedY > 0 else { return }
+          // 等待双栏布局完成宽度测量，再恢复上一页内的偏移。
+          await Task.yield()
+          guard !Task.isCancelled else { return }
+          position.scrollTo(y: savedY)
+        }
+        .onScrollGeometryChange(for: CGFloat.self) {
+          max(0, $0.contentOffset.y + $0.contentInsets.top)
+        } action: { _, y in
+          offsets.values[current] = y
+        }
       }
       .frame(minWidth: 0, maxWidth: .infinity)
       .id(selection)
       .transition(.opacity)
       .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selection)
       .safeAreaInset(edge: .bottom, spacing: 0) {
-        if let error = model.saveError {
+        if let notice = model.recoveryNotice {
+          HStack {
+            Label(notice, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+              .font(.callout).fixedSize(horizontal: false, vertical: true)
+            Spacer()
+            if model.writesBlocked {
+              Button("配置备份") { selection = .backup }
+            } else {
+              Button("知道了", action: model.dismissRecoveryNotice)
+            }
+          }.padding(12).background(.regularMaterial)
+        } else if let error = model.saveError {
           HStack {
             Label("设置未保存", systemImage: "exclamationmark.triangle.fill")
               .foregroundStyle(.orange)
@@ -131,7 +171,7 @@ struct BetterMenuSettingsView: View {
     .environmentObject(model)
     .background {
       ForEach(Array(SettingsPage.allCases.enumerated()), id: \.offset) { index, page in
-        Button(page.title) { selection = page }
+        Button(page.title) { if !model.processingBackup { selection = page } }
           .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
           .opacity(0)
           .allowsHitTesting(false)
@@ -213,13 +253,18 @@ struct BetterMenuSettingsView: View {
     case .actions:
       ActionsPage(proxy: proxy)
     case .templates:
-      TemplatesPage()
+      TemplatesPage(search: $templateQuery, onlyCustom: $customOnly)
     case .backup:
       BackupPage()
     case .permissions:
-      PermissionsPage()
+      PermissionsPage {
+        templateQuery = ""
+        customOnly = true
+        selection = .templates
+      }
     case .fileTypes:
-      FileTypesPage(proxy: proxy)
+      FileTypesPage(
+        proxy: proxy, customExtension: $suffixDraft, adding: $addingSuffix, search: $formatQuery)
     case .about:
       AboutPage()
     }
