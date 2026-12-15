@@ -25,6 +25,22 @@ final class BetterMenuSettingsTests: XCTestCase {
     XCTAssertNil(position(top: 448, pointer: 400).scrollIndex)
   }
 
+  func testInsertionLineMatchesDropDirectionForBothRowHeights() {
+    for height: CGFloat in [32, 54] {
+      func insertion(_ row: Int, from source: Int) -> Int? {
+        ReorderPosition(
+          count: 5, rowHeight: height, y: (CGFloat(row) + 0.5) * height,
+          visible: .zero
+        ).insertionIndex(from: source)
+      }
+      XCTAssertNil(insertion(2, from: 2))
+      XCTAssertEqual(insertion(0, from: 2), 0)
+      XCTAssertEqual(insertion(1, from: 2), 1)
+      XCTAssertEqual(insertion(3, from: 2), 4)
+      XCTAssertEqual(insertion(4, from: 2), 5)
+    }
+  }
+
   func testPartlyVisibleActionScrollsIntoViewFirst() {
     let visible = CGRect(x: 0, y: 70, width: 440, height: 300)
     let up = ReorderPosition(count: 20, rowHeight: 54, y: 74, visible: visible)
@@ -45,6 +61,47 @@ final class BetterMenuSettingsTests: XCTestCase {
     return BetterMenuSettingsModel(
       defaults: defaults, settingsUrl: directory.appendingPathComponent("settings.plist"),
       launchAtLogin: false, prewarmIcons: { _, _, _ in })
+  }
+
+  @MainActor
+  func testFailedWriteCanRetryWithLatestSettings() throws {
+    let model = try makeModel()
+    let url = directory.appendingPathComponent("settings.plist")
+    try FileManager.default.removeItem(at: url)
+    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+    XCTAssertTrue(model.addCustomExtension("js"))
+    model.flushPendingSettings()
+    XCTAssertNotNil(model.saveError)
+    XCTAssertFalse(model.settingsMatchDisk())
+    try FileManager.default.removeItem(at: url)
+    XCTAssertTrue(model.addCustomExtension("yml"))
+    model.retrySave()
+    XCTAssertNil(model.saveError)
+    XCTAssertFalse(model.hasPendingChanges)
+    XCTAssertTrue(model.settingsMatchDisk())
+    XCTAssertEqual(try makeModel().customExtensions, ["js", "yml"])
+  }
+
+  @MainActor
+  func testBatchValidationAndRenamePreserveOrder() throws {
+    let model = try makeModel()
+    model.disableAllFileTypes()
+    XCTAssertFalse(model.addExtensions(model.parseExtensions("css, .CSS")))
+    XCTAssertFalse(model.addExtensions(model.parseExtensions("css、js; .txt")))
+    XCTAssertTrue(model.customExtensions.isEmpty)
+    XCTAssertTrue(model.addExtensions(model.parseExtensions(".CSS，JS、tar.gz\nyml")))
+    model.moveMenuPreviewItem(from: IndexSet(integer: 1), to: 0)
+    XCTAssertFalse(model.renameExtension("js", to: "CSS"))
+    XCTAssertTrue(model.renameExtension("js", to: ".TS"))
+    XCTAssertEqual(
+      model.menuPreviewItems.map(\.id),
+      ["ts", "css", "tar.gz", "yml"].map(BetterMenuShared.customMenuId(for:)))
+    model.restoreMenuOrder()
+    XCTAssertEqual(
+      model.menuPreviewItems.map(\.id),
+      ["css", "ts", "tar.gz", "yml"].map(BetterMenuShared.customMenuId(for:)))
+    model.flushPendingSettings()
+    XCTAssertTrue(model.settingsMatchDisk())
   }
 
   @MainActor

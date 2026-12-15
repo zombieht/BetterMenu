@@ -70,6 +70,19 @@ struct BetterMenuSettingsView: View {
       .id(selection)
       .transition(.opacity)
       .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selection)
+      .safeAreaInset(edge: .bottom, spacing: 0) {
+        if let error = model.saveError {
+          HStack {
+            Label("设置未保存", systemImage: "exclamationmark.triangle.fill")
+              .foregroundStyle(.orange)
+            Text(error).font(.callout).lineLimit(2).help(error)
+            Spacer()
+            Button("重试", action: model.retrySave)
+          }
+          .padding(12)
+          .background(.regularMaterial)
+        }
+      }
       .safeAreaInset(edge: .bottom) {
         if let removal = model.removal {
           HStack(spacing: 14) {

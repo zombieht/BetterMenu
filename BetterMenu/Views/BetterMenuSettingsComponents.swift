@@ -155,6 +155,12 @@ struct ReorderPosition: Equatable {
     return max(0, min(count - 1, Int(floor(clamped / rowHeight))))
   }
 
+  /// 向下移动时插在目标行之后，向上移动时插在目标行之前。
+  func insertionIndex(from source: Int) -> Int? {
+    guard (0..<count).contains(source), source != destination else { return nil }
+    return destination > source ? destination + 1 : destination
+  }
+
   /// 每次只露出下一行，由滚动后的可见区域触发下一步。
   var scrollIndex: Int? {
     guard count > 0, visible.height > 0, visible.maxY > 0,
@@ -185,8 +191,23 @@ struct ReorderList<Item: Identifiable, Row: View>: View where Item.ID == String 
   @ViewBuilder let row: (Item) -> Row
 
   @State private var layout = ReorderLayoutInfo()
-  @GestureState private var drag: DragGesture.Value?
+  private struct DragState {
+    let id: String
+    let y: CGFloat
+  }
+
+  @GestureState private var drag: DragState?
+  @State private var hovered: String?
+  @State private var keyboardFocus = false
+  @Environment(\.colorSchemeContrast) private var contrast
   @FocusState private var focused: String?
+
+  private func background(for id: String) -> Color {
+    if (drag?.id ?? selection) == id {
+      return .accentColor.opacity(contrast == .increased ? 0.22 : 0.12)
+    }
+    return drag == nil && hovered == id ? .primary.opacity(0.045) : .clear
+  }
 
   private func position(at y: CGFloat, count: Int) -> ReorderPosition {
     ReorderPosition(
@@ -197,30 +218,42 @@ struct ReorderList<Item: Identifiable, Row: View>: View where Item.ID == String 
   var body: some View {
     let rows = items()
     let ids = rows.map(\.id)
-    let target = drag.map { position(at: $0.location.y, count: ids.count) }
+    let target = drag.map { position(at: $0.y, count: ids.count) }
+    let insertion = drag.flatMap { ids.firstIndex(of: $0.id) }.flatMap {
+      target?.insertionIndex(from: $0)
+    }
     let scrollID = target?.scrollIndex.map { ids[$0] }
     VStack(spacing: 0) {
       ForEach(Array(rows.enumerated()), id: \.element.id) { index, item in
         row(item)
           .frame(height: rowHeight)
           .contentShape(Rectangle())
-          .background(
-            Color.accentColor.opacity(selection == item.id ? 0.19 : 0),
-            in: RoundedRectangle(cornerRadius: 7)
-          )
-          .overlay {
-            if target?.destination == index {
-              RoundedRectangle(cornerRadius: 7).strokeBorder(Color.accentColor, lineWidth: 2)
+          .background(background(for: item.id), in: RoundedRectangle(cornerRadius: 7))
+          .overlay(alignment: .leading) {
+            if keyboardFocus && focused == item.id && drag == nil {
+              Capsule().fill(Color.accentColor)
+                .frame(width: 3, height: rowHeight * 0.5)
+                .padding(.leading, 2)
                 .allowsHitTesting(false)
             }
           }
+          .onHover { inside in
+            if inside { hovered = item.id } else if hovered == item.id { hovered = nil }
+          }
           .focusable()
+          .focusEffectDisabled()
           .focused($focused, equals: item.id)
-          .onTapGesture { focused = item.id }
+          .accessibilityAddTraits(selection == item.id ? .isSelected : [])
+          .onTapGesture {
+            keyboardFocus = false
+            focused = item.id
+            selection = item.id
+          }
           .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
             // macOS 连续按键可能复用上一次的处理闭包，按稳定 ID 查询实时位置。
             let ids = items().map(\.id)
             guard let index = ids.firstIndex(of: item.id) else { return .ignored }
+            keyboardFocus = true
             let step = press.key == .upArrow ? -1 : 1
             let next =
               press.modifiers.contains(.command)
@@ -240,12 +273,26 @@ struct ReorderList<Item: Identifiable, Row: View>: View where Item.ID == String 
           }
           .gesture(
             DragGesture(minimumDistance: 3, coordinateSpace: .global)
-              .updating($drag) { value, state, _ in state = value }
+              .updating($drag) { value, state, _ in
+                state = DragState(id: item.id, y: value.location.y)
+              }
               .onEnded { value in
                 reorder(item.id, to: position(at: value.location.y, count: ids.count).destination)
               }
           )
           .id(item.id)
+      }
+    }
+    .overlay(alignment: .top) {
+      if let insertion {
+        let y = CGFloat(insertion) * rowHeight
+        Capsule().fill(Color.accentColor)
+          .frame(height: 2)
+          .padding(.horizontal, 3)
+          .offset(y: min(max(0, y - 1), CGFloat(ids.count) * rowHeight - 2))
+          .allowsHitTesting(false)
+          .accessibilityHidden(true)
+          .transition(.identity)
       }
     }
     .onGeometryChange(for: ReorderLayoutInfo.self) { geometry in
@@ -264,10 +311,20 @@ struct ReorderList<Item: Identifiable, Row: View>: View where Item.ID == String 
       } catch { return }
     }
     .onChange(of: drag != nil) {
-      if drag != nil { NSCursor.closedHand.set() } else { NSCursor.arrow.set() }
+      if drag != nil {
+        keyboardFocus = false
+        NSCursor.closedHand.set()
+      } else {
+        NSCursor.arrow.set()
+      }
     }
     .onChange(of: focused) {
-      if let focused { selection = focused }
+      if let focused {
+        if NSApp.currentEvent?.type == .keyDown { keyboardFocus = true }
+        selection = focused
+      } else {
+        keyboardFocus = false
+      }
     }
     .onChange(of: selection) {
       if let selection {
@@ -276,6 +333,7 @@ struct ReorderList<Item: Identifiable, Row: View>: View where Item.ID == String 
       }
     }
     .onChange(of: ids) { before, after in
+      if let hovered, !after.contains(hovered) { self.hovered = nil }
       guard let selection else { return }
       guard after.contains(selection) else {
         self.selection = nil

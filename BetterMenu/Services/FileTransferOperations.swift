@@ -47,17 +47,19 @@ enum FileTransferOperations {
     func reserveTargetUrl(
       for sourceUrl: URL,
       in destinationUrl: URL,
-      fileManager: FileManager
-    ) -> URL {
+      fileManager: FileManager, cancellationToken: FileTransferCancellationToken
+    ) -> URL? {
       lock.lock()
       defer { lock.unlock() }
 
-      let targetUrl = availableTargetUrl(
-        for: sourceUrl,
-        in: destinationUrl,
-        fileManager: fileManager,
-        excluding: reservedPaths
-      )
+      guard
+        let targetUrl = availableTargetUrl(
+          for: sourceUrl,
+          in: destinationUrl,
+          fileManager: fileManager,
+          excluding: reservedPaths, cancellationToken: cancellationToken
+        )
+      else { return nil }
       reservedPaths.insert(targetUrl.path)
       return targetUrl
     }
@@ -80,6 +82,7 @@ enum FileTransferOperations {
 
     private let lock = NSLock()
     private var copiedBytesBySourcePath: [String: Int64] = [:]
+    private var totalCopiedBytes: Int64 = 0
     private var lastReportedTotalBytes: Int64 = 0
 
     init(
@@ -123,11 +126,13 @@ enum FileTransferOperations {
       let minimumUpdateInterval = max(524_288, totalBytes / 200)
 
       lock.lock()
-      copiedBytesBySourcePath[sourcePath] = max(
-        copiedBytesBySourcePath[sourcePath] ?? 0,
-        currentCopiedBytes
-      )
-      let totalCopiedBytes = copiedBytesBySourcePath.values.reduce(0, +)
+      // 同一文件可能重复报告相同进度，只累加新字节。
+      let previous = copiedBytesBySourcePath[sourcePath] ?? 0
+      if currentCopiedBytes > previous {
+        copiedBytesBySourcePath[sourcePath] = currentCopiedBytes
+        totalCopiedBytes += currentCopiedBytes - previous
+      }
+      let reportedBytes = totalCopiedBytes
       let shouldReport =
         totalCopiedBytes == 0
         || totalCopiedBytes - lastReportedTotalBytes >= minimumUpdateInterval
@@ -140,7 +145,7 @@ enum FileTransferOperations {
         progressHandler(
           FileTransferProgressSnapshot(
             currentFileName: currentFileName,
-            completedBytes: min(baseCompletedBytes + totalCopiedBytes, totalBytes),
+            completedBytes: min(baseCompletedBytes + reportedBytes, totalBytes),
             totalBytes: totalBytes,
             completedItemCount: completedItemCount,
             totalItemCount: totalItemCount
@@ -206,7 +211,7 @@ enum FileTransferOperations {
       )
     }
 
-    for (index, sourceUrl) in standardizedSourceUrls.enumerated() {
+    sources: for (index, sourceUrl) in standardizedSourceUrls.enumerated() {
       guard !cancellationToken.isCancelled else {
         return FileTransferCopyResult(
           copiedUrls: copiedUrls,
@@ -245,41 +250,54 @@ enum FileTransferOperations {
         progressHandler: progressHandler
       )
 
-      var targetUrl: URL
-      var copyErrorNumber: Int32
-      repeat {
-        guard !cancellationToken.isCancelled else {
-          return FileTransferCopyResult(
-            copiedUrls: copiedUrls,
-            failures: failures,
-            wasCancelled: true
-          )
-        }
-        targetUrl = targetReservationRegistry.reserveTargetUrl(
-          for: sourceUrl,
-          in: destinationUrl,
-          fileManager: fileManager
-        )
-        copyAttemptWillStart(targetUrl)
-        copyErrorNumber = copyItem(
-          at: sourceUrl,
-          to: targetUrl,
-          context: context
-        )
-        targetReservationRegistry.release(targetUrl)
-      } while copyErrorNumber == EEXIST
-
-      if copyErrorNumber == 0 {
-        copiedUrls.append(targetUrl)
-        finishItem(at: index, fileName: sourceUrl.lastPathComponent)
+      // 递归 copyfile 遇到同名文件可能跳过复制却报告成功。先写入独立目录，
+      // 最后排他重命名，发生冲突只重试发布，不重新传输大文件。
+      let staging = destinationUrl.appendingPathComponent(
+        ".BetterMenu-\(UUID().uuidString)", isDirectory: true)
+      guard mkdir(staging.path, 0o700) == 0 else {
+        let failure = errno
+        failures.append(
+          FileTransferCopyFailure(
+            fileName: snapshot.currentFileName,
+            message: errorMessage(for: failure)))
+        finishItem(at: index, fileName: snapshot.currentFileName)
         continue
+      }
+      defer { try? fileManager.removeItem(at: staging) }
+      let stagedItem = staging.appendingPathComponent("item")
+      var copyErrorNumber = copyItem(at: sourceUrl, to: stagedItem, context: context)
+      if copyErrorNumber == 0 {
+        for _ in 0..<8 {
+          guard !cancellationToken.isCancelled else {
+            copyErrorNumber = ECANCELED
+            break
+          }
+          guard
+            let targetUrl = targetReservationRegistry.reserveTargetUrl(
+              for: sourceUrl, in: destinationUrl, fileManager: fileManager,
+              cancellationToken: cancellationToken)
+          else {
+            copyErrorNumber = cancellationToken.isCancelled ? ECANCELED : EEXIST
+            break
+          }
+          defer { targetReservationRegistry.release(targetUrl) }
+          copyAttemptWillStart(targetUrl)
+          guard !cancellationToken.isCancelled else {
+            copyErrorNumber = ECANCELED
+            break
+          }
+          if renamex_np(stagedItem.path, targetUrl.path, UInt32(RENAME_EXCL)) == 0 {
+            copiedUrls.append(targetUrl)
+            finishItem(at: index, fileName: snapshot.currentFileName)
+            continue sources
+          }
+          copyErrorNumber = errno
+          if copyErrorNumber != EEXIST { break }
+        }
       }
 
       let wasCancelled =
         cancellationToken.isCancelled || copyErrorNumber == ECANCELED
-      if copyErrorNumber != EEXIST, fileManager.fileExists(atPath: targetUrl.path) {
-        try? fileManager.removeItem(at: targetUrl)
-      }
       if wasCancelled {
         return FileTransferCopyResult(
           copiedUrls: copiedUrls,
@@ -308,8 +326,9 @@ enum FileTransferOperations {
     for sourceUrl: URL,
     in destinationUrl: URL,
     fileManager: FileManager,
-    excluding reservedPaths: Set<String> = []
-  ) -> URL {
+    excluding reservedPaths: Set<String> = [],
+    cancellationToken: FileTransferCancellationToken = FileTransferCancellationToken()
+  ) -> URL? {
     let originalTargetUrl = destinationUrl.appendingPathComponent(sourceUrl.lastPathComponent)
     guard
       fileManager.fileExists(atPath: originalTargetUrl.path)
@@ -323,8 +342,8 @@ enum FileTransferOperations {
       pathExtension.isEmpty
       ? sourceUrl.lastPathComponent
       : sourceUrl.deletingPathExtension().lastPathComponent
-    var copyIndex = 2
-    while true {
+    for copyIndex in 2...10_000 {
+      guard !cancellationToken.isCancelled else { return nil }
       let candidateName =
         pathExtension.isEmpty
         ? "\(baseName) \(copyIndex)"
@@ -335,8 +354,8 @@ enum FileTransferOperations {
       {
         return candidateUrl
       }
-      copyIndex += 1
     }
+    return nil
   }
 
   private static func copyItem(
@@ -418,9 +437,10 @@ enum FileTransferOperations {
     _ destinationUrl: URL,
     sourceUrl: URL
   ) -> Bool {
-    let sourcePath = sourceUrl.standardizedFileURL.path
-    let destinationPath = destinationUrl.standardizedFileURL.path
-    return destinationPath == sourcePath || destinationPath.hasPrefix(sourcePath + "/")
+    let sourcePath = sourceUrl.resolvingSymlinksInPath().standardizedFileURL.path
+    let destinationPath = destinationUrl.resolvingSymlinksInPath().standardizedFileURL.path
+    return sourcePath == "/" || destinationPath == sourcePath
+      || destinationPath.hasPrefix(sourcePath + "/")
   }
 
   /// 统计单个项目的字节数。目录会被递归枚举，枚举过程中定期检查取消标记，
@@ -486,6 +506,8 @@ enum FileTransferOperations {
       return "没有写入目标位置的权限。"
     case EEXIST:
       return "目标位置已存在同名项目。"
+    case ENOTSUP:
+      return "目标位置不支持防覆盖写入，请选择其他磁盘。"
     case EROFS:
       return "目标磁盘为只读，无法写入。"
     case EIO:

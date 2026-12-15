@@ -251,6 +251,72 @@ final class BetterMenuCoreServiceTests: XCTestCase {
     }
   }
 
+  func testCopyReportsMissingSourcesWithoutSkippingValidFiles() throws {
+    let root = try makeTemporaryDirectory()
+    let destination = root.appendingPathComponent("volume")
+    try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+    let valid = root.appendingPathComponent("valid")
+    try Data("content".utf8).write(to: valid)
+    let missing = root.appendingPathComponent("missing")
+    let result = FileTransferOperations.copyItems([missing, valid], to: destination)
+    XCTAssertEqual(result.copiedUrls.map(\.lastPathComponent), ["valid"])
+    XCTAssertEqual(result.failures.map(\.fileName), ["missing"])
+  }
+
+  func testConflictDuringPublishRetriesAndKeepsOriginalContents() throws {
+    let root = try makeTemporaryDirectory()
+    let destination = root.appendingPathComponent("volume")
+    try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+    let source = root.appendingPathComponent("report.txt")
+    try Data("mine".utf8).write(to: source)
+    let result = FileTransferOperations.copyItems(
+      [source], to: destination,
+      copyAttemptWillStart: { target in
+        if target.lastPathComponent == "report.txt" {
+          try? Data("other".utf8).write(to: target, options: .withoutOverwriting)
+        }
+      })
+    XCTAssertTrue(result.failures.isEmpty)
+    XCTAssertEqual(result.copiedUrls.first?.lastPathComponent, "report 2.txt")
+    XCTAssertEqual(
+      try Data(contentsOf: destination.appendingPathComponent("report.txt")), Data("other".utf8))
+    XCTAssertEqual(
+      try Data(contentsOf: destination.appendingPathComponent("report 2.txt")), Data("mine".utf8))
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: destination.path).count, 2)
+  }
+
+  func testCopyRejectsDestinationAliasInsideSource() throws {
+    let root = try makeTemporaryDirectory()
+    let folder = root.appendingPathComponent("folder")
+    let alias = root.appendingPathComponent("alias")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: folder)
+    let result = FileTransferOperations.copyItems([folder], to: alias)
+    XCTAssertEqual(result.failures.first?.message, "不能将项目复制到其自身内部。")
+    XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
+  }
+
+  func testRepeatedConflictsStopAndPreserveCompetingFiles() throws {
+    let root = try makeTemporaryDirectory()
+    let destination = root.appendingPathComponent("volume")
+    try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+    let source = root.appendingPathComponent("item.txt")
+    try Data("source".utf8).write(to: source)
+    let token = FileTransferCancellationToken()
+    let result = FileTransferOperations.copyItems(
+      [source], to: destination, cancellationToken: token,
+      copyAttemptWillStart: { target in
+        if target.lastPathComponent == "item 12.txt" { token.cancel() }
+        try? Data("other".utf8).write(to: target, options: .withoutOverwriting)
+      })
+    XCTAssertFalse(result.wasCancelled)
+    XCTAssertEqual(result.failures.first?.message, FileTransferOperations.errorMessage(for: EEXIST))
+    let targets = try FileManager.default.contentsOfDirectory(
+      at: destination, includingPropertiesForKeys: nil)
+    XCTAssertEqual(targets.count, 8)
+    for file in targets { XCTAssertEqual(try Data(contentsOf: file), Data("other".utf8)) }
+  }
+
   func testFileTransferCanBeCancelledBeforeCopying() throws {
     let rootUrl = try makeTemporaryDirectory()
     let sourceUrl = rootUrl.appendingPathComponent("Source.txt")

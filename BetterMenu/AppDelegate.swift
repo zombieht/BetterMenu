@@ -150,6 +150,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     updaterController?.checkForUpdates(nil)
   }
 
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    settingsModel.flushPendingSettings()
+    if settingsModel.saveError != nil {
+      let alert = NSAlert()
+      alert.messageText = "设置尚未保存"
+      alert.informativeText = "退出可能丢失本次修改。可以返回设置重试。"
+      alert.addButton(withTitle: "返回设置")
+      alert.addButton(withTitle: "仍然退出").hasDestructiveAction = true
+      guard alert.runModal() == .alertSecondButtonReturn else {
+        showMainWindow()
+        return .terminateCancel
+      }
+    }
+    return fileTransferService.requestTermination()
+  }
+
   func applicationWillTerminate(_ notification: Notification) {
     settingsModel.flushPendingSettings()
   }

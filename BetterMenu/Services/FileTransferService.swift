@@ -20,14 +20,14 @@ final class FileTransferService {
   /// 在隔空投送成功或失败后通知调用方释放对应的 service 强引用。
   @MainActor
   final class AirDropCompletionDelegate: NSObject, NSSharingServiceDelegate {
-    private let onFinish: () -> Void
+    private let onFinish: (Error?) -> Void
 
-    init(onFinish: @escaping () -> Void) {
+    init(onFinish: @escaping (Error?) -> Void) {
       self.onFinish = onFinish
     }
 
     func sharingService(_ sharingService: NSSharingService, didShareItems items: [Any]) {
-      onFinish()
+      onFinish(nil)
     }
 
     func sharingService(
@@ -35,7 +35,7 @@ final class FileTransferService {
       didFailToShareItems items: [Any],
       error: any Error
     ) {
-      onFinish()
+      onFinish(error)
     }
   }
 
@@ -46,12 +46,49 @@ final class FileTransferService {
   private var activeAirDropTasks: [UUID: ActiveAirDropTask] = [:]
   private var copyTasks: [UUID: ActiveCopyTask] = [:]
 
+  private var quitting = false
+
+  func requestTermination() -> NSApplication.TerminateReply {
+    if quitting { return .terminateLater }
+    guard !copyTasks.isEmpty || !activeAirDropTasks.isEmpty else { return .terminateNow }
+    let alert = NSAlert()
+    alert.messageText = "文件仍在传输，要退出 BetterMenu 吗？"
+    alert.informativeText = "退出会取消未完成的复制，并可能中断隔空投送。已复制完成的项目会保留。"
+    alert.addButton(withTitle: "继续传输")
+    alert.addButton(withTitle: "停止并退出").hasDestructiveAction = true
+    guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
+    guard !copyTasks.isEmpty else { return .terminateNow }
+    quitting = true
+    for task in copyTasks.values { task.progressWindowController.model.requestCancellation() }
+    return .terminateLater
+  }
+
   /// 使用系统隔空投送面板发送选中的文件或文件夹。
   func sendViaAirDrop(sourceUrls: [URL]) {
-    let existingUrls = existingSourceUrls(from: sourceUrls)
+    guard !quitting else { return }
+    let urls = uniqueSources(sourceUrls)
+    var existingUrls: [URL] = []
+    var missing: [URL] = []
+    for url in urls {
+      if FileManager.default.fileExists(atPath: url.path) {
+        existingUrls.append(url)
+      } else {
+        missing.append(url)
+      }
+    }
     guard !existingUrls.isEmpty else {
       showError(title: "无法发送文件", message: "选中的文件或文件夹已不存在。")
       return
+    }
+    if !missing.isEmpty {
+      let alert = NSAlert()
+      alert.messageText = "有 \(missing.count) 项不存在或无法访问"
+      alert.informativeText =
+        missing.prefix(3).map(\.lastPathComponent).joined(separator: "、")
+        + "。是否跳过这些项目并发送剩余 \(existingUrls.count) 项？"
+      alert.addButton(withTitle: "取消")
+      alert.addButton(withTitle: "继续发送")
+      guard alert.runModal() == .alertSecondButtonReturn else { return }
     }
     guard let service = NSSharingService(named: .sendViaAirDrop) else {
       showError(title: "隔空投送不可用", message: "请确认隔空投送已开启后再试。")
@@ -59,8 +96,14 @@ final class FileTransferService {
     }
 
     let taskId = UUID()
-    let delegate = AirDropCompletionDelegate { [weak self] in
-      self?.activeAirDropTasks.removeValue(forKey: taskId)
+    let delegate = AirDropCompletionDelegate { [weak self] error in
+      guard let self, self.activeAirDropTasks.removeValue(forKey: taskId) != nil,
+        let error, !self.quitting
+      else { return }
+      let failure = error as NSError
+      if failure.domain == NSCocoaErrorDomain && failure.code == NSUserCancelledError { return }
+      if failure.domain == NSURLErrorDomain && failure.code == NSURLErrorCancelled { return }
+      self.showError(title: "隔空投送失败", message: error.localizedDescription)
     }
     service.delegate = delegate
     activeAirDropTasks[taskId] = ActiveAirDropTask(service: service, delegate: delegate)
@@ -69,11 +112,9 @@ final class FileTransferService {
 
   /// 将选中的文件或文件夹异步复制到外置磁盘、U 盘或网络共享卷根目录。
   func copy(sourceUrls: [URL], to destinationUrl: URL) {
-    let existingUrls = existingSourceUrls(from: sourceUrls)
-    guard !existingUrls.isEmpty else {
-      showError(title: "无法发送文件", message: "选中的文件或文件夹已不存在。")
-      return
-    }
+    guard !quitting else { return }
+    let urls = uniqueSources(sourceUrls)
+    guard !urls.isEmpty else { return }
 
     let taskId = UUID()
     let cancellationToken = FileTransferCancellationToken()
@@ -86,41 +127,53 @@ final class FileTransferService {
     // 已有传输任务时把新窗口阶梯式错开，避免多个进度窗口完全重叠。
     progressWindowController.show(cascadeIndex: cascadeIndex)
 
-    let task = Task { [weak self, progressModel] in
-      let result = await Task.detached(priority: .userInitiated) {
-        let standardizedDestinationUrl = destinationUrl.standardizedFileURL
-        guard
-          BetterMenuShared.availableFileTransferVolumes()
-            .contains(where: { $0.url.path == standardizedDestinationUrl.path })
-        else {
-          return FileTransferCopyResult(
-            copiedUrls: [],
-            failures: [
-              FileTransferCopyFailure(
-                fileName: standardizedDestinationUrl.lastPathComponent,
-                message: "目标设备已断开、只读或不可写。"
-              )
-            ],
-            wasCancelled: false
-          )
-        }
-
-        return FileTransferOperations.copyItems(
-          existingUrls,
-          to: standardizedDestinationUrl,
-          cancellationToken: cancellationToken,
-          progressHandler: { snapshot in
-            Task { @MainActor [weak progressModel] in
-              progressModel?.update(with: snapshot)
-            }
-          }
+    let copyWork: @Sendable () -> FileTransferCopyResult = { [progressModel] in
+      guard !cancellationToken.isCancelled else {
+        return FileTransferCopyResult(copiedUrls: [], failures: [], wasCancelled: true)
+      }
+      let standardizedDestinationUrl = destinationUrl.standardizedFileURL
+      guard
+        BetterMenuShared.availableFileTransferVolumes()
+          .contains(where: { $0.url.path == standardizedDestinationUrl.path })
+      else {
+        return FileTransferCopyResult(
+          copiedUrls: [],
+          failures: [
+            FileTransferCopyFailure(
+              fileName: standardizedDestinationUrl.lastPathComponent,
+              message: "目标设备已断开、只读或不可写。"
+            )
+          ],
+          wasCancelled: false
         )
-      }.value
+      }
 
-      guard let self else { return }
-      self.copyTasks.removeValue(forKey: taskId)
-      progressWindowController.close()
-      self.handleCopyResult(result, destinationUrl: destinationUrl)
+      return FileTransferOperations.copyItems(
+        urls,
+        to: standardizedDestinationUrl,
+        cancellationToken: cancellationToken,
+        progressHandler: { snapshot in
+          Task { @MainActor [weak progressModel] in
+            progressModel?.update(with: snapshot)
+          }
+        }
+      )
+    }
+    let task = Task.detached(priority: .userInitiated) { [weak self] in
+      let result = copyWork()
+      // terminateLater 进入模态事件循环。普通主队列任务可能要到退出结束后
+      // 才恢复，完成回调必须也能在模态模式下运行。
+      RunLoop.main.perform(inModes: [.default, .modalPanel]) { [weak self] in
+        MainActor.assumeIsolated {
+          guard let self, let active = self.copyTasks.removeValue(forKey: taskId) else { return }
+          active.progressWindowController.close()
+          if self.quitting {
+            if self.copyTasks.isEmpty { NSApp.reply(toApplicationShouldTerminate: true) }
+          } else {
+            self.handleCopyResult(result, destinationUrl: destinationUrl)
+          }
+        }
+      }
     }
     copyTasks[taskId] = ActiveCopyTask(
       task: task,
@@ -136,13 +189,11 @@ final class FileTransferService {
     return (0...).first(where: { !occupiedIndexes.contains($0) }) ?? 0
   }
 
-  private func existingSourceUrls(from urls: [URL]) -> [URL] {
-    let fileManager = FileManager.default
+  private func uniqueSources(_ urls: [URL]) -> [URL] {
     var acceptedPaths: Set<String> = []
     return urls.compactMap { url in
       let standardizedUrl = url.standardizedFileURL
       guard
-        fileManager.fileExists(atPath: standardizedUrl.path),
         acceptedPaths.insert(standardizedUrl.path).inserted
       else {
         return nil
@@ -183,7 +234,7 @@ final class FileTransferService {
   }
 
   private func showError(title: String, message: String) {
-    logger.error("\(title, privacy: .public): \(message, privacy: .public)")
+    logger.error("\(title, privacy: .public): \(message, privacy: .private)")
     let alert = NSAlert()
     alert.messageText = title
     alert.informativeText = message

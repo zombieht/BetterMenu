@@ -197,6 +197,8 @@ final class BetterMenuSettingsModel: ObservableObject {
   }
 
   @Published private(set) var removal: Removal?
+  @Published private(set) var saveError: String?
+  @Published private(set) var hasPendingChanges = false
 
   func finishRemoval(id: UUID, undo: Bool) {
     guard let removal, removal.id == id else { return }
@@ -422,11 +424,49 @@ final class BetterMenuSettingsModel: ObservableObject {
   }
 
   func addCustomExtension(_ value: String) -> Bool {
-    guard customExtensionError(value) == nil else { return false }
+    addExtensions([value])
+  }
+
+  /// 批量操作整体校验，避免粘贴时只保存部分后缀。
+  func parseExtensions(_ text: String) -> [String] {
+    text.split { $0.isWhitespace || ",，、;；".contains($0) }.map(String.init)
+  }
+
+  func batchError(_ values: [String]) -> String? {
+    guard !values.isEmpty else { return "请输入文件后缀。" }
+    var seen = Set<String>()
+    for value in values {
+      if let error = customExtensionError(value) {
+        return values.count == 1 ? error : "「\(value)」\(error)"
+      }
+      guard seen.insert(normalizedExtension(value)).inserted else { return "「\(value)」重复。" }
+    }
+    return nil
+  }
+
+  func addExtensions(_ values: [String]) -> Bool {
+    guard batchError(values) == nil else { return false }
+    let suffixes = values.map(normalizedExtension)
+    customExtensions.append(contentsOf: suffixes)
+    if case .fileExtension(let value) = removal?.item, suffixes.contains(value) { removal = nil }
+    return true
+  }
+
+  func renameExtension(_ old: String, to value: String) -> Bool {
+    guard let index = customExtensions.firstIndex(of: old), customExtensionError(value) == nil
+    else { return false }
     let suffix = normalizedExtension(value)
-    customExtensions.append(suffix)
+    let oldId = BetterMenuShared.customMenuId(for: old)
+    let newId = BetterMenuShared.customMenuId(for: suffix)
+    let updated = menuOrder.map { $0 == oldId ? newId : $0 }
+    customExtensions[index] = suffix
+    menuOrder = updated
     if removal?.item == .fileExtension(suffix) { removal = nil }
     return true
+  }
+
+  func restoreMenuOrder() {
+    menuOrder = Self.defaultMenuOrder + customExtensions.map(BetterMenuShared.customMenuId(for:))
   }
 
   func removeCustomExtension(_ value: String) {
@@ -504,6 +544,7 @@ final class BetterMenuSettingsModel: ObservableObject {
   }
 
   func refreshExtensionStatus() {
+    synchronizeLaunchAtLoginFromSystem()
     let isEnabled = FIFinderSyncController.isExtensionEnabled
     extensionStatus = ExtensionStatus(isConfirmed: isEnabled)
   }
@@ -796,6 +837,7 @@ final class BetterMenuSettingsModel: ObservableObject {
   /// 节流写入共享设置，合并 300ms 内的多次调用为一次实际磁盘写入，
   /// 避免批量操作时的重复 I/O 和图标预热。
   private func scheduleWriteSharedSettings() {
+    if !hasPendingChanges { hasPendingChanges = true }
     writeDebounceWorkItem?.cancel()
     let workItem = DispatchWorkItem { [weak self] in
       self?.writeSharedSettings()
@@ -806,12 +848,29 @@ final class BetterMenuSettingsModel: ObservableObject {
 
   /// 正常退出前在主线程完成尚未落盘的修改。
   func flushPendingSettings() {
-    guard let pending = writeDebounceWorkItem else { return }
-    pending.cancel()
+    guard hasPendingChanges || saveError != nil else { return }
+    retrySave()
+  }
+
+  func retrySave() {
+    writeDebounceWorkItem?.cancel()
     writeSharedSettings()
   }
 
+  func settingsMatchDisk() -> Bool {
+    let stored = readSharedSettings(from: settingsUrl)
+    guard let types = stored.enabledFileTypes else { return false }
+    return Set(types) == enabledFileTypes && stored.customExtensions == customExtensions
+      && stored.actions == actions && stored.menuOrder == menuOrder
+      && stored.terminalType == terminalType
+  }
+
+  func rebuildIcons() {
+    prewarmIcons(betterMenuFileTypes, customExtensions, actions.filter(\.isEnabled))
+  }
+
   private func writeSharedSettings() {
+    writeDebounceWorkItem = nil
     // 构建包含 actions 数据结构的配置 payload
     let actionsPayload = actions.map {
       [
@@ -836,10 +895,11 @@ final class BetterMenuSettingsModel: ObservableObject {
       let data = try PropertyListSerialization.data(
         fromPropertyList: payload, format: .xml, options: 0)
       try data.write(to: settingsUrl, options: .atomic)
-      writeDebounceWorkItem = nil
-      // 异步预热图标缓存
-      prewarmIcons(betterMenuFileTypes, customExtensions, actions.filter(\.isEnabled))
+      if saveError != nil { saveError = nil }
+      if hasPendingChanges { hasPendingChanges = false }
+      rebuildIcons()
     } catch {
+      saveError = error.localizedDescription
       logger.error(
         "BetterMenu shared settings write failed: \(error.localizedDescription, privacy: .public)")
     }

@@ -79,6 +79,41 @@ struct QuickAccessSettingsCard: View {
         )
 
         Spacer(minLength: 16)
+        Menu {
+          Menu("新建文件", systemImage: "doc.badge.plus") {
+            if model.menuPreviewItems.isEmpty { Text("未启用新建文件类型") }
+            ForEach(model.menuPreviewItems) { item in
+              Label {
+                Text(item.title)
+              } icon: {
+                FileTypeIconView(fileTypeId: item.id)
+              }
+            }
+          }
+          ForEach(model.actions.filter(\.isEnabled)) { action in
+            if action.id == "sendFile" {
+              Menu(action.title, systemImage: action.iconName) {
+                Text("隔空投送")
+                Text("其他目标取决于已连接的设备")
+              }
+            } else {
+              Button {
+                selectedAction = action.id
+                proxy.scrollTo(action.id)
+              } label: {
+                Label {
+                  Text(action.title)
+                } icon: {
+                  ActionIconView(action: action, isInstalled: model.isActionInstalled(action.id))
+                }
+              }
+            }
+          }
+        } label: {
+          Label("预览菜单", systemImage: "eye")
+        }
+        .fixedSize()
+        .help("预览选中文件时的菜单。点选快捷操作可定位设置，不会执行操作。")
         addActionMenu
       }
 
@@ -227,7 +262,6 @@ struct FinderActionSettingsRow: View {
   @Binding var isEnabled: Bool
   let isInstalled: Bool
   var onRemove: (() -> Void)? = nil
-  @State private var hovered = false
 
   var body: some View {
     HStack(alignment: .center, spacing: 12) {
@@ -292,10 +326,6 @@ struct FinderActionSettingsRow: View {
     .frame(height: 54)
     .padding(.horizontal, 4)
     .contentShape(Rectangle())
-    .background(
-      hovered ? Color.accentColor.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 8)
-    )
-    .onHover { hovered = $0 }
     .accessibilityElement(children: .contain)
   }
 

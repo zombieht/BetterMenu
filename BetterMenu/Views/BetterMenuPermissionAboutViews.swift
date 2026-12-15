@@ -7,13 +7,13 @@ struct PermissionsPage: View {
     VStack(alignment: .leading, spacing: 20) {
       PageHeader(title: "权限与扩展", subtitle: "管理访达扩展，并在需要时重新载入右键菜单。")
       PermissionStatusCard()
+      SettingsDiagnosticsCard()
       FinderRestartCard()
     }
   }
 }
 
 struct PermissionStatusCard: View {
-  @State private var lastCheck: Date?
   @EnvironmentObject private var model: BetterMenuSettingsModel
 
   var body: some View {
@@ -54,17 +54,97 @@ struct PermissionStatusCard: View {
           Button("打开扩展设置", action: model.openExtensionSettings)
             .buttonStyle(.borderedProminent)
         }
-        Button("重新检查") {
-          model.refreshExtensionStatus()
-          lastCheck = Date()
-        }
+      }
+    }
+  }
+}
+
+private struct SettingsDiagnosticsCard: View {
+  @EnvironmentObject private var model: BetterMenuSettingsModel
+  @State private var matchesDisk = false
+  @State private var cacheReady = false
+  @State private var checking = true
+  @State private var checkID = UUID()
+  @State private var lastCheck: Date?
+
+  var body: some View {
+    SettingsSection {
+      HStack {
+        Text("运行状态").font(.headline)
+        Spacer()
         if let lastCheck {
-          Spacer()
           Text("已检查 \(lastCheck.formatted(date: .omitted, time: .standard))")
-            .font(.callout.monospacedDigit())
-            .foregroundStyle(.secondary)
+            .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+        }
+        Button(checking ? "检查中…" : "重新检查") {
+          checkID = UUID()
+        }.disabled(checking)
+      }
+      Group {
+        HStack {
+          Label("共享配置", systemImage: "doc.text")
+          Spacer()
+          if checking {
+            Text("检查中…").foregroundStyle(.secondary)
+          } else if model.saveError != nil || model.hasPendingChanges {
+            Text(model.saveError == nil ? "等待保存" : "保存失败").foregroundStyle(.orange)
+          } else if matchesDisk {
+            Text("与当前设置一致").foregroundStyle(.secondary)
+          } else {
+            Text("缺失或不一致").foregroundStyle(.orange)
+            Button("重新保存") {
+              model.retrySave()
+              checkID = UUID()
+            }
+          }
+        }
+        HStack {
+          Label("菜单图标缓存", systemImage: "photo")
+          Spacer()
+          Text(checking ? "检查中…" : cacheReady ? "可读取" : "未找到可用缓存").foregroundStyle(.secondary)
+          if !cacheReady && !checking {
+            Button("重建") {
+              model.rebuildIcons()
+              checkID = UUID()
+            }
+          }
+        }
+        HStack {
+          Label("登录时启动", systemImage: "power")
+          Spacer()
+          Text(model.launchAtLogin ? "已开启" : "已关闭").foregroundStyle(.secondary)
         }
       }
+      .disabled(checking)
+      .opacity(checking ? 0.45 : 1)
+      Text("共享配置检查会对比磁盘内容，无法确认访达是否已载入最新菜单。")
+        .font(.callout).foregroundStyle(.secondary)
+    }
+    .task(id: checkID) {
+      checking = true
+      model.refreshExtensionStatus()
+      for attempt in 0..<4 {
+        if attempt > 0 { try? await Task.sleep(for: .milliseconds(350)) }
+        guard !Task.isCancelled else { return }
+        matchesDisk = model.settingsMatchDisk()
+        let readable = await Task.detached(priority: .utility) {
+          guard let data = try? Data(contentsOf: BetterMenuShared.iconCacheUrl),
+            let icons = try? PropertyListDecoder().decode([String: Data].self, from: data)
+          else { return false }
+          return icons.values.contains { !$0.isEmpty }
+        }.value
+        guard !Task.isCancelled else { return }
+        cacheReady = readable
+        if cacheReady && !model.hasPendingChanges { break }
+      }
+      lastCheck = Date()
+      checking = false
+    }
+    .onChange(of: model.hasPendingChanges) {
+      if !model.hasPendingChanges { checkID = UUID() }
+    }
+    .onChange(of: model.saveError) {
+      if model.saveError == nil { checkID = UUID() }
     }
   }
 }

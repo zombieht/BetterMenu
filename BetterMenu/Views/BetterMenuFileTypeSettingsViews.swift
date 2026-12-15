@@ -37,6 +37,10 @@ struct FileTypesPage: View {
         MenuPreviewCard(backToFormats: wide ? nil : { jump(to: .top) })
           .frame(width: wide ? Self.previewWidth : nil)
           .id(SettingsScrollTarget.menuPreview)
+          .visualEffect { [wide] content, geometry in
+            let top = geometry.frame(in: .named("settingsDetail")).minY
+            return content.offset(y: wide ? max(0, 36 - top) : 0)
+          }
       }
     }
     .frame(minWidth: 0, maxWidth: .infinity)
@@ -51,45 +55,72 @@ struct FileTypesPage: View {
 struct FileTypesCard: View {
   @EnvironmentObject private var model: BetterMenuSettingsModel
   @State private var customExtension = ""
+  @State private var search = ""
+  private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private var validationMessage: String? {
-    customExtension.isEmpty ? nil : model.customExtensionError(customExtension)
+    customExtension.isEmpty ? nil : model.batchError(model.parseExtensions(customExtension))
   }
 
   var body: some View {
+    let types = betterMenuFileTypes.filter {
+      query.isEmpty || $0.title.localizedCaseInsensitiveContains(query)
+        || ("." + ($0.pathExtension ?? "")).localizedCaseInsensitiveContains(query)
+    }
+    let suffixes = model.customExtensions.filter {
+      query.isEmpty || ("." + $0).localizedCaseInsensitiveContains(query)
+    }
     SettingsSection {
       HStack {
-        Text("常用文件")
-          .font(.headline)
-        Spacer()
-        Menu("批量选择") {
-          Button("全部启用", action: model.enableAllFileTypes)
-          Button("全部关闭", action: model.disableAllFileTypes)
-          Divider()
-          Button("恢复默认选择", action: model.restoreDefaultFileTypes)
+        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+        TextField("搜索格式或后缀", text: $search).textFieldStyle(.plain)
+        if !search.isEmpty {
+          Button("清除搜索", systemImage: "xmark.circle.fill") { search = "" }
+            .labelStyle(.iconOnly).buttonStyle(.plain)
         }
-        .fixedSize()
       }
+      .padding(8)
+      .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+      if types.isEmpty && suffixes.isEmpty {
+        Text("没有匹配的文件类型").foregroundStyle(.secondary)
+      }
+      if !types.isEmpty {
+        HStack {
+          Text("常用文件")
+            .font(.headline)
+          Spacer()
+          if query.isEmpty {
+            Menu("批量选择") {
+              Button("全部启用", action: model.enableAllFileTypes)
+              Button("全部关闭", action: model.disableAllFileTypes)
+              Divider()
+              Button("恢复默认选择", action: model.restoreDefaultFileTypes)
+              Button("恢复默认菜单顺序", action: model.restoreMenuOrder)
+            }
+            .fixedSize()
+          }
+        }
 
-      LazyVGrid(columns: [GridItem(.adaptive(minimum: 148), spacing: 8)], spacing: 8) {
-        ForEach(betterMenuFileTypes) { type in
-          FileTypeGridItem(
-            type: type,
-            isEnabled: Binding(
-              get: { model.enabledFileTypes.contains(type.id) },
-              set: { model.setFileType(type.id, enabled: $0) }
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 148), spacing: 8)], spacing: 8) {
+          ForEach(types) { type in
+            FileTypeGridItem(
+              type: type,
+              isEnabled: Binding(
+                get: { model.enabledFileTypes.contains(type.id) },
+                set: { model.setFileType(type.id, enabled: $0) }
+              )
             )
-          )
+          }
         }
-      }
 
-      Divider()
+        Divider()
+      }
 
       Text("自定义后缀")
         .font(.headline)
       HStack(spacing: 8) {
-        TextField("例如 js、yaml 或 tar.gz", text: $customExtension)
+        TextField("多个后缀用逗号或空格分隔", text: $customExtension)
           .textFieldStyle(.roundedBorder)
           .onSubmit(addCustomExtension)
           .accessibilityLabel("自定义文件扩展名")
@@ -104,9 +135,9 @@ struct FileTypesCard: View {
           .fixedSize(horizontal: false, vertical: true)
       }
 
-      if !model.customExtensions.isEmpty {
+      if !suffixes.isEmpty {
         FlowLayout(spacing: 8) {
-          ForEach(model.customExtensions, id: \.self) { fileExtension in
+          ForEach(suffixes, id: \.self) { fileExtension in
             CustomExtensionTag(fileExtension: fileExtension) {
               model.removeCustomExtension(fileExtension)
             }
@@ -119,9 +150,10 @@ struct FileTypesCard: View {
 
   private func addCustomExtension() {
     guard !customExtension.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-      model.addCustomExtension(customExtension)
+      model.addExtensions(model.parseExtensions(customExtension))
     else { return }
     customExtension = ""
+    search = ""
   }
 }
 
@@ -193,11 +225,39 @@ struct FileTypeIconView: View {
 struct CustomExtensionTag: View {
   let fileExtension: String
   let onRemove: () -> Void
+  @EnvironmentObject private var model: BetterMenuSettingsModel
+  @State private var editing = false
+  @State private var draft = ""
+
+  private func save() {
+    if model.renameExtension(fileExtension, to: draft) { editing = false }
+  }
 
   var body: some View {
     HStack(spacing: 4) {
-      Text(".\(fileExtension)")
-        .font(.callout.weight(.medium))
+      Button(".\(fileExtension)") {
+        draft = fileExtension
+        editing = true
+      }
+      .font(.callout.weight(.medium))
+      .buttonStyle(.plain)
+      .help("编辑 .\(fileExtension)")
+      .popover(isPresented: $editing) {
+        VStack(alignment: .leading, spacing: 12) {
+          Text("编辑后缀").font(.headline)
+          TextField("新后缀", text: $draft).onSubmit(save)
+          if draft != fileExtension, let error = model.customExtensionError(draft) {
+            Text(error).font(.callout).foregroundStyle(.secondary)
+          }
+          HStack {
+            Spacer()
+            Button("取消") { editing = false }.keyboardShortcut(.cancelAction)
+            Button("保存", action: save).buttonStyle(.borderedProminent)
+              .disabled(model.customExtensionError(draft) != nil)
+          }
+        }
+        .frame(width: 240).padding()
+      }
       Button(action: onRemove) {
         Image(systemName: "xmark.circle.fill")
           .foregroundStyle(.secondary)
@@ -222,7 +282,6 @@ struct MenuPreviewCard: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var selection: String?
   @State private var highlighted: String?
-  @State private var hovered: String?
 
   var body: some View {
     let items = model.menuPreviewItems
@@ -306,14 +365,9 @@ struct MenuPreviewCard: View {
                 .padding(.horizontal, 9)
                 .frame(height: 32)
                 .background(
-                  Color.accentColor.opacity(
-                    highlighted == item.id ? 0.3 : hovered == item.id ? 0.13 : 0),
-                  in: RoundedRectangle(cornerRadius: 6)
+                  Color.accentColor.opacity(highlighted == item.id ? 0.12 : 0),
+                  in: RoundedRectangle(cornerRadius: 7)
                 )
-                .contentShape(Rectangle())
-                .onHover { inside in
-                  if inside { hovered = item.id } else if hovered == item.id { hovered = nil }
-                }
                 .help(item.title)
               }
             }
@@ -355,7 +409,6 @@ struct MenuPreviewCard: View {
     )
     .onChange(of: ids) { before, after in
       if let selection, !after.contains(selection) { self.selection = nil }
-      if let hovered, !after.contains(hovered) { self.hovered = nil }
       highlighted = after.first { !before.contains($0) }
     }
     .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: ids)
