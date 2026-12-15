@@ -128,7 +128,7 @@ xcodebuild \
 
 GitHub Actions 会在打包前执行代码风格检查与同一组测试，并检查测试产物中没有 `BetterMenu.app` 或 `BetterMenuFinderSync.appex`，防止 Scheme 配置回退。安全通信或 AppleScript 路径处理发生变化时，必须同步补充 `BetterMenuSecurityTests`；文件创建、复制、进度或取消逻辑发生变化时，必须同步补充 `BetterMenuCoreServiceTests`。
 
-测试结果会以 `.xcresult` 包上传为 `BetterMenu-TestResults` 工件（无论成败），打包日志上传为 `BetterMenu-BuildLog`，均保留 14 天。排查 CI 失败时优先下载这两个工件，而不是只看日志尾部输出。
+测试结果会以 `.xcresult` 包上传为 `BetterMenu-TestResults` 工件（无论成败），打包日志上传为 `BetterMenu-BuildLog`，均保留 14 天。打包失败时，Build and Package 步骤会先列出前 20 条匹配的错误或链接器诊断，再显示最后 200 行日志。需要完整上下文时下载对应工件。
 
 
 ---

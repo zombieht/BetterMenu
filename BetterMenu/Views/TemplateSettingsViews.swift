@@ -480,26 +480,7 @@ struct BackupPage: View {
         }
       }
     } message: { backup in
-      let settings = backup.settings
-      let missingTerminal = !model.installedTerminals.contains { $0.id == settings.terminalType }
-      let hidden = backup.displayMode == BetterMenuDisplayMode.hiddenBoth.rawValue
-      let current = model.snapshot.settings
-      let changes = [
-        current.actions == settings.actions
-          ? "右键操作不变" : "右键操作、开关或顺序将更新（\(current.actions.count) → \(settings.actions.count) 项）",
-        "已启用格式  \(current.enabledFileTypes.count) → \(settings.enabledFileTypes.count)",
-        "自定义后缀  \(current.customExtensions.count) → \(settings.customExtensions.count)",
-        "自定义模板  \(current.templateIDs.count) → \(backup.templates.count)",
-        templateChanges,
-        current.menuOrder == settings.menuOrder ? "文件排序不变" : "文件排序将更新",
-        "终端  \(current.terminalType) → \(settings.terminalType)",
-        "图标  \(model.displayMode.title) → \(BetterMenuDisplayMode(rawValue: backup.displayMode)?.title ?? "")",
-      ].joined(separator: "\n")
-      Text(
-        changes + "\n\n" + recoveryMessage
-          + "请只导入可信备份。"
-          + (missingTerminal ? "本机未检测到备份指定的终端，导入后可在右键菜单中更换。" : "")
-          + (hidden ? "导入后菜单栏和 Dock 图标都会隐藏，可重新打开应用进入设置。" : ""))
+      Text(verbatim: confirmationMessage(for: backup))
     }
     .alert(
       "配置备份", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })
@@ -514,6 +495,33 @@ struct BackupPage: View {
     } message: {
       Text(message ?? "")
     }
+  }
+
+  private func confirmationMessage(for backup: SettingsBackup) -> String {
+    let settings = backup.settings
+    let missingTerminal = !model.installedTerminals.contains { $0.id == settings.terminalType }
+    let hidden = backup.displayMode == BetterMenuDisplayMode.hiddenBoth.rawValue
+    let current = model.snapshot.settings
+    let changes: [String] = [
+      current.actions == settings.actions
+        ? "右键操作不变" : "右键操作、开关或顺序将更新（\(current.actions.count) → \(settings.actions.count) 项）",
+      "已启用格式  \(current.enabledFileTypes.count) → \(settings.enabledFileTypes.count)",
+      "自定义后缀  \(current.customExtensions.count) → \(settings.customExtensions.count)",
+      "自定义模板  \(current.templateIDs.count) → \(backup.templates.count)",
+      templateChanges,
+      current.menuOrder == settings.menuOrder ? "文件排序不变" : "文件排序将更新",
+      "终端  \(current.terminalType) → \(settings.terminalType)",
+      "图标  \(model.displayMode.title) → \(BetterMenuDisplayMode(rawValue: backup.displayMode)?.title ?? "")",
+    ]
+    var notice = recoveryMessage
+    notice += "请只导入可信备份。"
+    if missingTerminal {
+      notice += "本机未检测到备份指定的终端，导入后可在右键菜单中更换。"
+    }
+    if hidden {
+      notice += "导入后菜单栏和 Dock 图标都会隐藏，可重新打开应用进入设置。"
+    }
+    return changes.joined(separator: "\n") + "\n\n" + notice
   }
 
   private func summary(_ title: String, count: Int) -> some View {

@@ -83,11 +83,16 @@ jobs:
         run: |
           brew install create-dmg
 
-      # 步骤 3：运行项目打包脚本进行编译和打包（若失败则输出最后 200 行日志辅助排查）
+      # 步骤 3：运行项目打包脚本进行编译和打包（失败时先列出诊断，再显示日志末尾）
       - name: Build and Package
         run: |
           chmod +x script/package.sh
-          ./script/package.sh > build.log 2>&1 || { echo "=== BUILD FAILED ==="; tail -n 200 build.log; exit 1; }
+          if ! ./script/package.sh > build.log 2>&1; then
+            echo "=== BUILD FAILED ==="
+            grep -nE -m 20 '(^|[[:space:]])(fatal )?error:|^ld: |^Undefined symbols' build.log || true
+            tail -n 200 build.log
+            exit 1
+          fi
 
       # 步骤 3.5：上传完整打包日志。tail -n 200 只能看到尾部，
       # 编译错误常出现在中段，因此把整份日志留作工件。
