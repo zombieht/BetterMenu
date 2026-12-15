@@ -193,17 +193,23 @@ final class BetterMenuSettingsModel: ObservableObject {
     let item: Item
     let id = UUID()
     let title: String
+    var templateID: String? = nil
     fileprivate let restore: @MainActor () -> Void
   }
 
-  @Published private(set) var removal: Removal?
+  @Published private(set) var removal: Removal? {
+    didSet { if !hasPendingChanges { cleanRetiredTemplates() } }
+  }
+  @Published private(set) var templateIDs: [String: String]
+  private var retiredTemplates = Set<String>()
+  private var templateStore: TemplateStore { TemplateStore(settingsURL: settingsUrl) }
   @Published private(set) var saveError: String?
   @Published private(set) var hasPendingChanges = false
 
   func finishRemoval(id: UUID, undo: Bool) {
     guard let removal, removal.id == id else { return }
-    self.removal = nil
     if undo { removal.restore() }
+    self.removal = nil
   }
 
   @Published private(set) var extensionStatus = ExtensionStatus(isConfirmed: false)
@@ -294,6 +300,7 @@ final class BetterMenuSettingsModel: ObservableObject {
 
     let sharedSettings = readSharedSettings(from: settingsUrl)
 
+    templateIDs = sharedSettings.templateIDs
     self.launchAtLogin = launchAtLogin
     displayMode =
       BetterMenuDisplayMode(
@@ -409,17 +416,7 @@ final class BetterMenuSettingsModel: ObservableObject {
 
   func customExtensionError(_ value: String) -> String? {
     let suffix = normalizedExtension(value)
-    guard !suffix.isEmpty else { return "请输入文件后缀。" }
-    guard suffix.count <= 24 else { return "后缀最多可输入 24 个字符。" }
-    let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789_-+")
-    guard
-      suffix.split(separator: ".", omittingEmptySubsequences: false).allSatisfy({
-        !$0.isEmpty && $0.unicodeScalars.allSatisfy(allowed.contains)
-      })
-    else { return "请使用英文字母、数字、短横线、下划线或加号，可用点分隔。" }
-    if let type = betterMenuFileTypes.first(where: { $0.pathExtension == suffix }) {
-      return "已内置 .\(suffix)，请在常用文件中选择 \(type.title)。"
-    }
+    if let error = MenuSettings.suffixError(suffix) { return error }
     return customExtensions.contains(suffix) ? ".\(suffix) 已添加。" : nil
   }
 
@@ -459,6 +456,7 @@ final class BetterMenuSettingsModel: ObservableObject {
     let oldId = BetterMenuShared.customMenuId(for: old)
     let newId = BetterMenuShared.customMenuId(for: suffix)
     let updated = menuOrder.map { $0 == oldId ? newId : $0 }
+    if let template = templateIDs.removeValue(forKey: oldId) { templateIDs[newId] = template }
     customExtensions[index] = suffix
     menuOrder = updated
     if removal?.item == .fileExtension(suffix) { removal = nil }
@@ -477,9 +475,12 @@ final class BetterMenuSettingsModel: ObservableObject {
       let originalIndex = menuOrder.firstIndex(of: id)
     else { return }
     let position = RemovalPosition(in: visible, at: visibleIndex)
+    let template = templateIDs.removeValue(forKey: id)
+    if let template { retiredTemplates.insert(template) }
     customExtensions.remove(at: index)
     let remainingOrder = menuOrder
-    removal = Removal(item: .fileExtension(value), title: ".\(value)") { [weak self] in
+    removal = Removal(item: .fileExtension(value), title: ".\(value)", templateID: template) {
+      [weak self] in
       guard let self, !customExtensions.contains(value) else { return }
       var order = menuOrder
       // 没有重新排序时连同隐藏项的相对位置一起恢复。
@@ -496,6 +497,10 @@ final class BetterMenuSettingsModel: ObservableObject {
         }
       }
       order.insert(id, at: insertion)
+      if let template {
+        retiredTemplates.remove(template)
+        templateIDs[id] = template
+      }
       customExtensions.insert(value, at: min(index, customExtensions.count))
       menuOrder = order
     }
@@ -862,7 +867,7 @@ final class BetterMenuSettingsModel: ObservableObject {
     guard let types = stored.enabledFileTypes else { return false }
     return Set(types) == enabledFileTypes && stored.customExtensions == customExtensions
       && stored.actions == actions && stored.menuOrder == menuOrder
-      && stored.terminalType == terminalType
+      && stored.terminalType == terminalType && stored.templateIDs == templateIDs
   }
 
   func rebuildIcons() {
@@ -871,30 +876,9 @@ final class BetterMenuSettingsModel: ObservableObject {
 
   private func writeSharedSettings() {
     writeDebounceWorkItem = nil
-    // 构建包含 actions 数据结构的配置 payload
-    let actionsPayload = actions.map {
-      [
-        "id": $0.id,
-        "title": $0.title,
-        "iconName": $0.iconName,
-        "isEnabled": $0.isEnabled,
-      ]
-    }
-
-    let payload: [String: Any] = [
-      Self.enabledFileTypesKey: Array(enabledFileTypes),
-      Self.customExtensionsKey: customExtensions,
-      Self.menuOrderKey: menuOrder,
-      Self.terminalTypeKey: terminalType,
-      "actions": actionsPayload,
-    ]
-
     do {
-      let directory = settingsUrl.deletingLastPathComponent()
-      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-      let data = try PropertyListSerialization.data(
-        fromPropertyList: payload, format: .xml, options: 0)
-      try data.write(to: settingsUrl, options: .atomic)
+      try currentSettings.write(to: settingsUrl)
+      cleanRetiredTemplates()
       if saveError != nil { saveError = nil }
       if hasPendingChanges { hasPendingChanges = false }
       rebuildIcons()
@@ -903,6 +887,100 @@ final class BetterMenuSettingsModel: ObservableObject {
       logger.error(
         "BetterMenu shared settings write failed: \(error.localizedDescription, privacy: .public)")
     }
+  }
+
+  // MARK: - 文件模板与可移植备份
+
+  var templateTypes: [FileDefinition] {
+    betterMenuFileTypes + customExtensions.map(FileDefinition.custom)
+  }
+
+  private var currentSettings: MenuSettings {
+    MenuSettings(
+      enabledFileTypes: enabledFileTypes.sorted(), customExtensions: customExtensions,
+      menuOrder: menuOrder, terminalType: terminalType, actions: actions, templateIDs: templateIDs)
+  }
+
+  private func cleanRetiredTemplates() {
+    let keep = Set(templateIDs.values).union([removal?.templateID].compactMap { $0 })
+    for id in retiredTemplates.subtracting(keep) {
+      templateStore.remove(id)
+      retiredTemplates.remove(id)
+    }
+  }
+
+  func template(for id: String) throws -> FileTemplate? {
+    try templateIDs[id].map(templateStore.load)
+  }
+
+  func setTemplate(_ template: FileTemplate?, for id: String) throws {
+    guard let type = templateTypes.first(where: { $0.id == id }) else {
+      throw TemplateError("该文件类型已移除。")
+    }
+    try template?.validate(for: type)
+    var next = currentSettings
+    let newID = try template.map(templateStore.save)
+    next.templateIDs[id] = newID
+    do {
+      try next.write(to: settingsUrl)
+    } catch {
+      if let newID { templateStore.remove(newID) }
+      throw error
+    }
+    if let old = templateIDs[id] { retiredTemplates.insert(old) }
+    templateIDs = next.templateIDs
+    finishCommit()
+  }
+
+  func backup() throws -> SettingsBackup {
+    var settings = currentSettings
+    settings.templateIDs = [:]
+    var files: [String: FileTemplate] = [:]
+    var bytes = 0
+    for (id, reference) in templateIDs {
+      let template = try templateStore.load(reference)
+      bytes += template.byteCount
+      guard bytes <= SettingsBackup.maxBytes else { throw TemplateError("模板总大小超过 64 MB。") }
+      files[id] = template
+    }
+    return SettingsBackup(settings: settings, displayMode: displayMode.rawValue, templates: files)
+  }
+
+  func restore(_ backup: SettingsBackup) throws {
+    try backup.validate()
+    guard let mode = BetterMenuDisplayMode(rawValue: backup.displayMode) else {
+      throw TemplateError("图标位置无效。")
+    }
+    var next = backup.settings
+    // 暂存所有文件，磁盘提交成功之前不改动界面、撤销状态和本机偏好。
+    do {
+      for (id, template) in backup.templates {
+        next.templateIDs[id] = try templateStore.save(template)
+      }
+      try next.write(to: settingsUrl)
+    } catch {
+      for reference in next.templateIDs.values { templateStore.remove(reference) }
+      throw error
+    }
+    retiredTemplates.formUnion(templateIDs.values)
+    templateIDs = next.templateIDs
+    enabledFileTypes = Set(next.enabledFileTypes)
+    customExtensions = next.customExtensions
+    menuOrder = next.menuOrder
+    actions = next.actions
+    terminalType = next.terminalType
+    displayMode = mode
+    removal = nil
+    finishCommit()
+  }
+
+  private func finishCommit() {
+    writeDebounceWorkItem?.cancel()
+    writeDebounceWorkItem = nil
+    hasPendingChanges = false
+    saveError = nil
+    cleanRetiredTemplates()
+    rebuildIcons()
   }
 
   private static var defaultMenuOrder: [String] {

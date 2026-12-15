@@ -6,6 +6,7 @@ import SwiftUI
 struct FileTypesPage: View {
   let proxy: ScrollViewProxy
   @State private var wide = false
+  @State private var editingTemplate: FileDefinition?
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   nonisolated private static let formatsWidth: CGFloat = 344
   nonisolated private static let previewWidth: CGFloat = 290
@@ -24,15 +25,15 @@ struct FileTypesPage: View {
       : AnyLayout(VStackLayout(alignment: .leading, spacing: Self.gap))
     VStack(alignment: .leading, spacing: 20) {
       HStack {
-        PageHeader(title: "新建文件类型", subtitle: "选择要显示的格式，拖动预览中的项目即可调整访达菜单顺序。")
+        PageHeader(title: "新建文件类型", subtitle: "选择格式，拖动预览项调整菜单顺序。")
+        Spacer()
         if !wide {
-          Spacer()
           Button("查看预览", systemImage: "arrow.down") { jump(to: .menuPreview) }
             .fixedSize()
         }
       }
       layout {
-        FileTypesCard()
+        FileTypesCard(editingTemplate: $editingTemplate)
           .frame(minWidth: wide ? Self.formatsWidth : nil, maxWidth: .infinity)
         MenuPreviewCard(backToFormats: wide ? nil : { jump(to: .top) })
           .frame(width: wide ? Self.previewWidth : nil)
@@ -44,6 +45,9 @@ struct FileTypesPage: View {
       }
     }
     .frame(minWidth: 0, maxWidth: .infinity)
+    .sheet(item: $editingTemplate) { type in
+      TemplateEditor(type: type)
+    }
     .onGeometryChange(for: Bool.self) { geometry in
       geometry.size.width >= Self.formatsWidth + Self.gap + Self.previewWidth
     } action: {
@@ -53,8 +57,11 @@ struct FileTypesPage: View {
 }
 
 struct FileTypesCard: View {
+  @Binding var editingTemplate: FileDefinition?
   @EnvironmentObject private var model: BetterMenuSettingsModel
   @State private var customExtension = ""
+  @State private var adding = false
+  @FocusState private var editingSuffix: Bool
   @State private var search = ""
   private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -72,32 +79,29 @@ struct FileTypesCard: View {
       query.isEmpty || ("." + $0).localizedCaseInsensitiveContains(query)
     }
     SettingsSection {
-      HStack {
-        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-        TextField("搜索格式或后缀", text: $search).textFieldStyle(.plain)
-        if !search.isEmpty {
-          Button("清除搜索", systemImage: "xmark.circle.fill") { search = "" }
-            .labelStyle(.iconOnly).buttonStyle(.plain)
-        }
-      }
-      .padding(8)
-      .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+      SettingsSearchField(text: $search, prompt: "搜索格式或后缀")
       if types.isEmpty && suffixes.isEmpty {
         Text("没有匹配的文件类型").foregroundStyle(.secondary)
       }
       if !types.isEmpty {
         HStack {
-          Text("常用文件")
+          Text("常用格式")
             .font(.headline)
           Spacer()
           if query.isEmpty {
-            Menu("批量选择") {
+            Menu {
               Button("全部启用", action: model.enableAllFileTypes)
               Button("全部关闭", action: model.disableAllFileTypes)
               Divider()
               Button("恢复默认选择", action: model.restoreDefaultFileTypes)
               Button("恢复默认菜单顺序", action: model.restoreMenuOrder)
+            } label: {
+              Label("批量选择", systemImage: "ellipsis.circle")
             }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .labelStyle(.iconOnly)
+            .help("批量选择或恢复默认顺序")
             .fixedSize()
           }
         }
@@ -105,41 +109,65 @@ struct FileTypesCard: View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 148), spacing: 8)], spacing: 8) {
           ForEach(types) { type in
             FileTypeGridItem(
-              type: type,
+              type: type, hasTemplate: model.templateIDs[type.id] != nil,
+              edit: { editingTemplate = type },
               isEnabled: Binding(
                 get: { model.enabledFileTypes.contains(type.id) },
                 set: { model.setFileType(type.id, enabled: $0) }
               )
             )
+            .contextMenu {
+              Button("编辑文件模板…") { editingTemplate = type }
+            }
           }
         }
 
         Divider()
       }
 
-      Text("自定义后缀")
-        .font(.headline)
-      HStack(spacing: 8) {
-        TextField("多个后缀用逗号或空格分隔", text: $customExtension)
-          .textFieldStyle(.roundedBorder)
-          .onSubmit(addCustomExtension)
-          .accessibilityLabel("自定义文件扩展名")
-        Button("添加", action: addCustomExtension)
-          .buttonStyle(.borderedProminent)
-          .disabled(customExtension.isEmpty || validationMessage != nil)
+      HStack {
+        Text("自定义后缀").font(.headline)
+        Spacer()
+        Button(adding ? "取消" : "添加后缀", systemImage: adding ? "xmark" : "plus") {
+          adding.toggle()
+          customExtension = ""
+        }
+        .buttonStyle(.plain).labelStyle(.iconOnly)
+        .frame(width: 20, height: 20)
+        .help(adding ? "取消添加" : "添加后缀")
       }
-      if let validationMessage {
-        Label(validationMessage, systemImage: "exclamationmark.circle")
-          .foregroundStyle(.secondary)
-          .font(.callout)
-          .fixedSize(horizontal: false, vertical: true)
+      if adding {
+        HStack(spacing: 8) {
+          TextField("多个后缀用逗号或空格分隔", text: $customExtension)
+            .textFieldStyle(.roundedBorder)
+            .focused($editingSuffix)
+            .onAppear { editingSuffix = true }
+            .onSubmit(addCustomExtension)
+            .accessibilityLabel("自定义文件扩展名")
+          Button("添加", action: addCustomExtension)
+            .buttonStyle(.borderedProminent)
+            .disabled(customExtension.isEmpty || validationMessage != nil)
+        }
+        if let validationMessage {
+          Label(validationMessage, systemImage: "exclamationmark.circle")
+            .foregroundStyle(.secondary)
+            .font(.callout)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+      } else if model.customExtensions.isEmpty && query.isEmpty {
+        Button("添加常用的文件后缀…") {
+          adding = true
+        }
+        .buttonStyle(.plain).foregroundStyle(.secondary).font(.callout)
       }
-
       if !suffixes.isEmpty {
         FlowLayout(spacing: 8) {
           ForEach(suffixes, id: \.self) { fileExtension in
             CustomExtensionTag(fileExtension: fileExtension) {
               model.removeCustomExtension(fileExtension)
+            }
+            .contextMenu {
+              Button("编辑文件模板…") { editingTemplate = .custom(fileExtension) }
             }
           }
         }
@@ -153,6 +181,7 @@ struct FileTypesCard: View {
       model.addExtensions(model.parseExtensions(customExtension))
     else { return }
     customExtension = ""
+    adding = false
     search = ""
   }
 }
@@ -161,6 +190,8 @@ struct FileTypesCard: View {
 
 struct FileTypeGridItem: View {
   let type: FileDefinition
+  let hasTemplate: Bool
+  let edit: () -> Void
   @Binding var isEnabled: Bool
   @State private var hovered = false
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -170,12 +201,16 @@ struct FileTypeGridItem: View {
       HStack(spacing: 8) {
         FileTypeIconView(fileTypeId: type.id)
           .frame(width: 20, height: 20)
+          .opacity(hovered ? 0 : 1)
         VStack(alignment: .leading, spacing: 2) {
           Text(type.title)
             .font(.callout.weight(.semibold))
-          Text(type.pathExtension.map { ".\($0)" } ?? "无扩展名")
-            .font(.caption)
-            .foregroundStyle(.secondary)
+          HStack(spacing: 4) {
+            Text(type.pathExtension.map { ".\($0)" } ?? "无扩展名")
+            if hasTemplate { Image(systemName: "doc.text.fill").foregroundStyle(Color.accentColor) }
+          }
+          .font(.caption)
+          .foregroundStyle(.secondary)
         }
         Spacer(minLength: 0)
         Image(systemName: isEnabled ? "checkmark.circle.fill" : "circle")
@@ -191,15 +226,31 @@ struct FileTypeGridItem: View {
       )
       .overlay {
         RoundedRectangle(cornerRadius: 8)
-          .strokeBorder(Color.accentColor.opacity(hovered ? 0.65 : isEnabled ? 0.24 : 0))
+          .strokeBorder(Color.accentColor.opacity(hovered ? 0.36 : isEnabled ? 0.18 : 0))
       }
       .contentShape(Rectangle())
-      .onHover { hovered = $0 }
       .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isEnabled)
     }
     .toggleStyle(.button)
     .buttonStyle(.plain)
+    .overlay(alignment: .leading) {
+      if hovered {
+        Button(action: edit) {
+          Image(systemName: "pencil")
+            .foregroundStyle(Color.accentColor)
+            .frame(width: 26, height: 26)
+            .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 6))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.leading, 7)
+        .accessibilityLabel("编辑文件模板")
+        .help("编辑文件模板")
+      }
+    }
+    .onHover { hovered = $0 }
     .accessibilityLabel(type.title)
+    .help(hasTemplate ? "已自定义模板，右键可编辑" : "右键编辑文件模板")
   }
 }
 
@@ -286,7 +337,7 @@ struct MenuPreviewCard: View {
   var body: some View {
     let items = model.menuPreviewItems
     let ids = items.map(\.id)
-    VStack(alignment: .leading, spacing: 14) {
+    SettingsSection {
       HStack {
         Text("菜单预览")
           .font(.headline)
@@ -297,31 +348,6 @@ struct MenuPreviewCard: View {
           Button("返回格式选择", systemImage: "arrow.up", action: backToFormats)
             .buttonStyle(.link)
         }
-        Menu {
-          Menu {
-            if items.isEmpty {
-              Text("未启用新建文件类型")
-            }
-            ForEach(items) { item in
-              Button {
-                selection = item.id
-                highlighted = item.id
-              } label: {
-                Label {
-                  Text(item.title)
-                } icon: {
-                  FileTypeIconView(fileTypeId: item.id)
-                }
-              }
-            }
-          } label: {
-            Label("新建文件", systemImage: "doc.badge.plus")
-          }
-        } label: {
-          Label("试用菜单", systemImage: "cursorarrow.click")
-        }
-        .fixedSize()
-        .help("展开原生子菜单，点选文件类型可在预览中定位")
       }
 
       VStack(spacing: 4) {
@@ -335,9 +361,7 @@ struct MenuPreviewCard: View {
         }
         .padding(.horizontal, 10)
         .frame(height: 30)
-        .foregroundStyle(.white)
-        .background(
-          Color(nsColor: .selectedContentBackgroundColor), in: RoundedRectangle(cornerRadius: 7))
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 7))
 
         if items.isEmpty {
           Text("未启用新建文件类型")
@@ -386,27 +410,38 @@ struct MenuPreviewCard: View {
           }
         }
       }
-      .padding(6)
-      .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 13))
-      .overlay {
-        RoundedRectangle(cornerRadius: 13).strokeBorder(.primary.opacity(0.12))
+      Divider()
+      HStack(spacing: 6) {
+        Text(items.isEmpty ? "请选择文件类型" : "⌥↑ / ⌥↓ 排序")
+          .font(.callout).foregroundStyle(.secondary)
+        Spacer()
+        Menu {
+          Menu {
+            if items.isEmpty {
+              Text("未启用新建文件类型")
+            }
+            ForEach(items) { item in
+              Button {
+                selection = item.id
+                highlighted = item.id
+              } label: {
+                Label {
+                  Text(item.title)
+                } icon: {
+                  FileTypeIconView(fileTypeId: item.id)
+                }
+              }
+            }
+          } label: {
+            Label("新建文件", systemImage: "doc.badge.plus")
+          }
+        } label: {
+          Label("试用菜单", systemImage: "cursorarrow.click")
+        }
+        .fixedSize()
+        .help("展开原生子菜单，点选文件类型可在预览中定位")
       }
-      .shadow(color: .black.opacity(0.13), radius: 10, y: 4)
-
-      Label(
-        items.isEmpty ? "选择文件类型或添加后缀" : "⌥↑ / ⌥↓ 排序，右键可移到首尾",
-        systemImage: items.isEmpty ? "plus.circle" : "keyboard"
-      )
-      .font(.callout)
-      .foregroundStyle(.secondary)
     }
-    .padding(14)
-    .background(
-      LinearGradient(
-        colors: [.accentColor.opacity(0.12), .secondary.opacity(0.055)],
-        startPoint: .topLeading, endPoint: .bottomTrailing),
-      in: RoundedRectangle(cornerRadius: 16)
-    )
     .onChange(of: ids) { before, after in
       if let selection, !after.contains(selection) { self.selection = nil }
       highlighted = after.first { !before.contains($0) }

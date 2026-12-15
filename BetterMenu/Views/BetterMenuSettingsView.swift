@@ -7,12 +7,19 @@ enum SettingsPage: String, CaseIterable, Identifiable {
   case fileTypes
   case permissions
   case about
+  // 追加页面以保留原有的 ⌘1–⌘4 快捷键。
+  case actions
+  case templates
+  case backup
 
   var id: String { rawValue }
 
   var title: String {
     switch self {
-    case .general: return "通用"
+    case .general: return "通用设置"
+    case .actions: return "右键菜单"
+    case .templates: return "文件模板"
+    case .backup: return "配置备份"
     case .permissions: return "权限与扩展"
     case .fileTypes: return "新建文件类型"
     case .about: return "关于"
@@ -22,6 +29,9 @@ enum SettingsPage: String, CaseIterable, Identifiable {
   var systemImage: String {
     switch self {
     case .general: return "gearshape"
+    case .actions: return "menubar.rectangle"
+    case .templates: return "doc.on.doc"
+    case .backup: return "externaldrive"
     case .permissions: return "puzzlepiece.extension"
     case .fileTypes: return "doc.text"
     case .about: return "info.circle"
@@ -124,6 +134,7 @@ struct BetterMenuSettingsView: View {
         Button(page.title) { selection = page }
           .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
           .opacity(0)
+          .allowsHitTesting(false)
           .accessibilityHidden(true)
       }
     }
@@ -135,20 +146,25 @@ struct BetterMenuSettingsView: View {
         Image("AppLogo")
           .resizable()
           .scaledToFit()
-          .frame(width: 38, height: 38)
+          .frame(width: 34, height: 34)
           .accessibilityHidden(true)
         Text("BetterMenu")
-          .font(.system(size: 18, weight: .bold))
+          .font(.system(size: 17, weight: .semibold))
       }
       .padding(.horizontal, 17)
       .padding(.top, 40)
-      .padding(.bottom, 18)
+      .padding(.bottom, 10)
 
-      List(SettingsPage.allCases, selection: $selection) { page in
-        Label(page.title, systemImage: page.systemImage)
-          .font(.body.weight(selection == page ? .semibold : .regular))
-          .padding(.vertical, 6)
-          .tag(page)
+      List(selection: $selection) {
+        Section("常规") {
+          navigationRows([.general, .actions, .fileTypes])
+        }
+        Section("管理") {
+          navigationRows([.templates, .backup, .permissions])
+        }
+        Section {
+          navigationRows([.about])
+        }
       }
       .listStyle(.sidebar)
       .scrollContentBackground(.hidden)
@@ -180,11 +196,26 @@ struct BetterMenuSettingsView: View {
     .background(.regularMaterial)
   }
 
+  private func navigationRows(_ pages: [SettingsPage]) -> some View {
+    ForEach(pages) { page in
+      Label(page.title, systemImage: page.systemImage)
+        .font(.body.weight(selection == page ? .semibold : .regular))
+        .padding(.vertical, 5)
+        .tag(page)
+    }
+  }
+
   @ViewBuilder
   private func selectedPage(_ proxy: ScrollViewProxy) -> some View {
     switch selection ?? .general {
     case .general:
-      GeneralSettingsPage(proxy: proxy)
+      GeneralSettingsPage { selection = $0 }
+    case .actions:
+      ActionsPage(proxy: proxy)
+    case .templates:
+      TemplatesPage()
+    case .backup:
+      BackupPage()
     case .permissions:
       PermissionsPage()
     case .fileTypes:

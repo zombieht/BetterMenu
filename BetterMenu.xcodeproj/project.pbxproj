@@ -16,16 +16,20 @@
 		A10000000000000000000008 /* blank.xlsx in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000028 /* blank.xlsx */; };
 		A10000000000000000000009 /* blank.pptx in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000029 /* blank.pptx */; };
 		A10000000000000000000100 /* BetterMenuSettingsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000200 /* BetterMenuSettingsModel.swift */; };
+		C93000000000000000000000 /* SettingsBackup.swift in Sources */ = {isa = PBXBuildFile; fileRef = C93000000000000000000001 /* SettingsBackup.swift */; };
 		A10000000000000000000101 /* BetterMenuSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000201 /* BetterMenuSettingsView.swift */; };
 		A10000000000000000000300 /* BetterMenuShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000301 /* BetterMenuShared.swift */; };
+		C91000000000000000000000 /* FileTemplate.swift in Sources */ = {isa = PBXBuildFile; fileRef = C91000000000000000000001 /* FileTemplate.swift */; };
 		A10000000000000000000742 /* BetterMenuSecureRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000741 /* BetterMenuSecureRequest.swift */; };
 		A10000000000000000000743 /* BetterMenuSecureRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000741 /* BetterMenuSecureRequest.swift */; };
 		A10000000000000000000744 /* BetterMenuSecureRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000741 /* BetterMenuSecureRequest.swift */; };
 		A10000000000000000000302 /* BetterMenuShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000301 /* BetterMenuShared.swift */; };
+		C91000000000000000000002 /* FileTemplate.swift in Sources */ = {isa = PBXBuildFile; fileRef = C91000000000000000000001 /* FileTemplate.swift */; };
 		A10000000000000000000402 /* TerminalApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000400 /* TerminalApp.swift */; };
 		A10000000000000000000403 /* ExternalAppLauncher.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000401 /* ExternalAppLauncher.swift */; };
 		A10000000000000000000500 /* BetterMenuGeneralSettingsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000510 /* BetterMenuGeneralSettingsViews.swift */; };
 		A10000000000000000000501 /* BetterMenuFileTypeSettingsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000511 /* BetterMenuFileTypeSettingsViews.swift */; };
+		C92000000000000000000000 /* TemplateSettingsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C92000000000000000000001 /* TemplateSettingsViews.swift */; };
 		A10000000000000000000502 /* BetterMenuPermissionAboutViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000512 /* BetterMenuPermissionAboutViews.swift */; };
 		A10000000000000000000503 /* BetterMenuSettingsComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000513 /* BetterMenuSettingsComponents.swift */; };
 		A10000000000000000000600 /* SystemCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000601 /* SystemCommand.swift */; };
@@ -43,11 +47,13 @@
 		B20000000000000000000001 /* BetterMenuSecurityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000012 /* BetterMenuSecurityTests.swift */; };
 		B20000000000000000000002 /* BetterMenuCoreServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000013 /* BetterMenuCoreServiceTests.swift */; };
 		B20000000000000000000003 /* BetterMenuShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000301 /* BetterMenuShared.swift */; };
+		C91000000000000000000003 /* FileTemplate.swift in Sources */ = {isa = PBXBuildFile; fileRef = C91000000000000000000001 /* FileTemplate.swift */; };
 		B20000000000000000000004 /* AppleScriptPathArgument.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000631 /* AppleScriptPathArgument.swift */; };
 		B20000000000000000000005 /* FileTransferOperations.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000641 /* FileTransferOperations.swift */; };
 		B20000000000000000000006 /* FileCreator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000721 /* FileCreator.swift */; };
 		B20000000000000000000007 /* DirectoryChangeMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000731 /* DirectoryChangeMonitor.swift */; };
 		B20000000000000000000008 /* BetterMenuSettingsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000200 /* BetterMenuSettingsModel.swift */; };
+		C93000000000000000000002 /* SettingsBackup.swift in Sources */ = {isa = PBXBuildFile; fileRef = C93000000000000000000001 /* SettingsBackup.swift */; };
 		B20000000000000000000009 /* TerminalApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000400 /* TerminalApp.swift */; };
 		B2000000000000000000000A /* IconCacheManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000611 /* IconCacheManager.swift */; };
 		B2000000000000000000000B /* SystemCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000601 /* SystemCommand.swift */; };
@@ -96,13 +102,16 @@
 		A10000000000000000000028 /* blank.xlsx */ = {isa = PBXFileReference; lastKnownFileType = file; path = Resources/Templates/blank.xlsx; sourceTree = "<group>"; };
 		A10000000000000000000029 /* blank.pptx */ = {isa = PBXFileReference; lastKnownFileType = file; path = Resources/Templates/blank.pptx; sourceTree = "<group>"; };
 		A10000000000000000000200 /* BetterMenuSettingsModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BetterMenuSettingsModel.swift; sourceTree = "<group>"; };
+		C93000000000000000000001 /* SettingsBackup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsBackup.swift; sourceTree = "<group>"; };
 		A10000000000000000000201 /* BetterMenuSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BetterMenuSettingsView.swift; sourceTree = "<group>"; };
 		A10000000000000000000301 /* BetterMenuShared.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BetterMenuShared.swift; sourceTree = "<group>"; };
+		C91000000000000000000001 /* FileTemplate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileTemplate.swift; sourceTree = "<group>"; };
 		A10000000000000000000741 /* BetterMenuSecureRequest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BetterMenuSecureRequest.swift; sourceTree = "<group>"; };
 		A10000000000000000000400 /* TerminalApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalApp.swift; sourceTree = "<group>"; };
 		A10000000000000000000401 /* ExternalAppLauncher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalAppLauncher.swift; sourceTree = "<group>"; };
 		A10000000000000000000510 /* BetterMenuGeneralSettingsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BetterMenuGeneralSettingsViews.swift; sourceTree = "<group>"; };
 		A10000000000000000000511 /* BetterMenuFileTypeSettingsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BetterMenuFileTypeSettingsViews.swift; sourceTree = "<group>"; };
+		C92000000000000000000001 /* TemplateSettingsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TemplateSettingsViews.swift; sourceTree = "<group>"; };
 		A10000000000000000000512 /* BetterMenuPermissionAboutViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BetterMenuPermissionAboutViews.swift; sourceTree = "<group>"; };
 		A10000000000000000000513 /* BetterMenuSettingsComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BetterMenuSettingsComponents.swift; sourceTree = "<group>"; };
 		A10000000000000000000601 /* SystemCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemCommand.swift; sourceTree = "<group>"; };
@@ -169,6 +178,7 @@
 				A10000000000000000000902 /* Views */,
 				A10000000000000000000903 /* Services */,
 				A10000000000000000000301 /* BetterMenuShared.swift */,
+				C91000000000000000000001 /* FileTemplate.swift */,
 				A10000000000000000000741 /* BetterMenuSecureRequest.swift */,
 				A10000000000000000000025 /* Assets.xcassets */,
 				A10000000000000000000015 /* Info.plist */,
@@ -182,6 +192,7 @@
 			isa = PBXGroup;
 			children = (
 				A10000000000000000000200 /* BetterMenuSettingsModel.swift */,
+				C93000000000000000000001 /* SettingsBackup.swift */,
 			);
 			path = Models;
 			sourceTree = "<group>";
@@ -192,6 +203,7 @@
 				A10000000000000000000201 /* BetterMenuSettingsView.swift */,
 				A10000000000000000000510 /* BetterMenuGeneralSettingsViews.swift */,
 				A10000000000000000000511 /* BetterMenuFileTypeSettingsViews.swift */,
+				C92000000000000000000001 /* TemplateSettingsViews.swift */,
 				A10000000000000000000512 /* BetterMenuPermissionAboutViews.swift */,
 				A10000000000000000000513 /* BetterMenuSettingsComponents.swift */,
 			);
@@ -408,12 +420,15 @@
 				A10000000000000000000402 /* TerminalApp.swift in Sources */,
 				A10000000000000000000403 /* ExternalAppLauncher.swift in Sources */,
 				A10000000000000000000100 /* BetterMenuSettingsModel.swift in Sources */,
+				C93000000000000000000000 /* SettingsBackup.swift in Sources */,
 				A10000000000000000000101 /* BetterMenuSettingsView.swift in Sources */,
 				A10000000000000000000500 /* BetterMenuGeneralSettingsViews.swift in Sources */,
 				A10000000000000000000501 /* BetterMenuFileTypeSettingsViews.swift in Sources */,
+				C92000000000000000000000 /* TemplateSettingsViews.swift in Sources */,
 				A10000000000000000000502 /* BetterMenuPermissionAboutViews.swift in Sources */,
 				A10000000000000000000503 /* BetterMenuSettingsComponents.swift in Sources */,
 				A10000000000000000000300 /* BetterMenuShared.swift in Sources */,
+				C91000000000000000000000 /* FileTemplate.swift in Sources */,
 				A10000000000000000000742 /* BetterMenuSecureRequest.swift in Sources */,
 				A10000000000000000000600 /* SystemCommand.swift in Sources */,
 				A10000000000000000000610 /* IconCacheManager.swift in Sources */,
@@ -430,6 +445,7 @@
 			files = (
 				A10000000000000000000003 /* FinderSync.swift in Sources */,
 				A10000000000000000000302 /* BetterMenuShared.swift in Sources */,
+				C91000000000000000000002 /* FileTemplate.swift in Sources */,
 				A10000000000000000000743 /* BetterMenuSecureRequest.swift in Sources */,
 				A10000000000000000000700 /* SettingsMonitor.swift in Sources */,
 				A10000000000000000000710 /* MenuIconManager.swift in Sources */,
@@ -445,12 +461,14 @@
 				B20000000000000000000001 /* BetterMenuSecurityTests.swift in Sources */,
 				B20000000000000000000002 /* BetterMenuCoreServiceTests.swift in Sources */,
 				B20000000000000000000003 /* BetterMenuShared.swift in Sources */,
+				C91000000000000000000003 /* FileTemplate.swift in Sources */,
 				A10000000000000000000744 /* BetterMenuSecureRequest.swift in Sources */,
 				B20000000000000000000004 /* AppleScriptPathArgument.swift in Sources */,
 				B20000000000000000000005 /* FileTransferOperations.swift in Sources */,
 				B20000000000000000000006 /* FileCreator.swift in Sources */,
 				B20000000000000000000007 /* DirectoryChangeMonitor.swift in Sources */,
 				B20000000000000000000008 /* BetterMenuSettingsModel.swift in Sources */,
+				C93000000000000000000002 /* SettingsBackup.swift in Sources */,
 				B20000000000000000000009 /* TerminalApp.swift in Sources */,
 				B2000000000000000000000A /* IconCacheManager.swift in Sources */,
 				B2000000000000000000000B /* SystemCommand.swift in Sources */,

@@ -64,6 +64,177 @@ final class BetterMenuSettingsTests: XCTestCase {
   }
 
   @MainActor
+  func testBackupPreservesRetiredTypeFlagsWithoutInventingMenuItems() throws {
+    let model = try makeModel()
+    let preview = model.menuPreviewItems
+    model.enabledFileTypes.insert("json")
+    let backup = try SettingsBackup.decode(model.backup().encoded())
+    model.disableAllFileTypes()
+    try model.restore(backup)
+    XCTAssertTrue(model.enabledFileTypes.contains("json"))
+    XCTAssertEqual(model.menuPreviewItems, preview)
+    XCTAssertTrue(model.settingsMatchDisk())
+  }
+
+  @MainActor
+  func testOfficeTemplatesRoundTripUsingBundledDocuments() throws {
+    let model = try makeModel()
+    let resources = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .appendingPathComponent("BetterMenuFinderSync/Resources/Templates")
+    let types = betterMenuFileTypes.filter { $0.bundledTemplateExtension != nil }
+    XCTAssertEqual(types.count, 3)
+    for type in types {
+      let url = resources.appendingPathComponent("blank.\(type.id)")
+      try model.setTemplate(FileTemplate.imported(from: url, for: type), for: type.id)
+    }
+    let data = try model.backup().encoded()
+    try model.restore(SettingsBackup.decode(data))
+    for type in types {
+      let source = resources.appendingPathComponent("blank.\(type.id)")
+      let created = try FileCreator.createFile(
+        from: type, at: directory, bundle: .main, template: model.template(for: type.id))
+      XCTAssertEqual(try Data(contentsOf: created), try Data(contentsOf: source))
+    }
+  }
+
+  @MainActor
+  func testTextImportAndExpiredRemovalCleanUp() throws {
+    let model = try makeModel()
+    XCTAssertTrue(model.addCustomExtension("js"))
+    let url = directory.appendingPathComponent("sample.js")
+    try Data("// {{文件名}}".utf8).write(to: url)
+    XCTAssertThrowsError(try FileTemplate.imported(from: url, for: .custom("css")))
+    let template = try FileTemplate.imported(from: url, for: .custom("js"))
+    XCTAssertEqual(template, .text("// {{文件名}}"))
+    try model.setTemplate(template, for: "custom.js")
+    try FileManager.default.removeItem(at: url)
+    XCTAssertEqual(try model.template(for: "custom.js"), template)
+    model.removeCustomExtension("js")
+    model.flushPendingSettings()
+    model.finishRemoval(id: try XCTUnwrap(model.removal).id, undo: false)
+    XCTAssertTrue(
+      try FileManager.default.contentsOfDirectory(
+        atPath: directory.appendingPathComponent("Templates").path
+      ).isEmpty)
+  }
+
+  @MainActor
+  func testTemplateRendersResolvedFileNameAndKeepsCompoundSuffix() throws {
+    let model = try makeModel()
+    XCTAssertTrue(model.addCustomExtension("notes.md"))
+    let type = FileDefinition.custom("notes.md")
+    let template = FileTemplate.text("# {{文件名}}\n{{日期}} {{时间}} {{未知}}")
+    try model.setTemplate(template, for: type.id)
+    let settingsURL = directory.appendingPathComponent("settings.plist")
+    let ref = try XCTUnwrap(readSharedSettings(from: settingsURL).templateIDs[type.id])
+    let stored = try TemplateStore(settingsURL: settingsURL).load(ref)
+    XCTAssertEqual(stored, template)
+    for number in ["", " 2"] {
+      let url = try FileCreator.createFile(
+        from: type, at: directory, bundle: .main, template: stored)
+      XCTAssertEqual(url.lastPathComponent, type.baseName + number + ".notes.md")
+      let text = try String(contentsOf: url, encoding: .utf8)
+      XCTAssertTrue(text.hasPrefix("# " + type.baseName + number + "\n"))
+      XCTAssertNotNil(
+        text.range(
+          of: #"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \{\{未知\}\}"#, options: .regularExpression))
+    }
+  }
+
+  @MainActor
+  func testRenameRemoveUndoAndResetTemplate() throws {
+    let model = try makeModel()
+    XCTAssertTrue(model.addCustomExtension("js"))
+    let template = FileTemplate.text("hello")
+    try model.setTemplate(template, for: "custom.js")
+    XCTAssertTrue(model.renameExtension("js", to: "ts"))
+    XCTAssertNil(try model.template(for: "custom.js"))
+    model.removeCustomExtension("ts")
+    model.flushPendingSettings()
+    XCTAssertNil(try model.template(for: "custom.ts"))
+    model.finishRemoval(id: try XCTUnwrap(model.removal).id, undo: true)
+    XCTAssertEqual(try model.template(for: "custom.ts"), template)
+    model.flushPendingSettings()
+    let reopened = try makeModel()
+    XCTAssertEqual(try reopened.template(for: "custom.ts"), template)
+    try reopened.setTemplate(nil, for: "custom.ts")
+    XCTAssertTrue(try makeModel().templateIDs.isEmpty)
+    XCTAssertTrue(
+      try FileManager.default.contentsOfDirectory(
+        atPath: directory.appendingPathComponent("Templates").path
+      ).isEmpty)
+  }
+
+  @MainActor
+  func testPortableBackupRestoresMenuAndBinaryDataWithoutSourceFiles() throws {
+    let source = try makeModel()
+    source.disableAllFileTypes()
+    XCTAssertTrue(source.addExtensions(["bin", "js"]))
+    source.moveMenuPreviewItem(from: [1], to: 0)
+    source.moveAction(from: [2], to: 0)
+    source.actions[0].isEnabled = false
+    source.terminalType = "com.googlecode.iterm2"
+    source.requestDisplayModeChange(.dockOnly)
+    let bytes = Data([0, 255, 42]) + Data("{{日期}}".utf8)
+    try source.setTemplate(.file(bytes), for: "custom.bin")
+    try source.setTemplate(.text("# {{文件名}}"), for: "md")
+    let data = try source.backup().encoded()
+    try FileManager.default.removeItem(at: directory)
+    let restored = try makeModel()
+    try restored.restore(SettingsBackup.decode(data))
+    XCTAssertTrue(restored.settingsMatchDisk())
+    XCTAssertEqual(restored.displayMode, .dockOnly)
+    XCTAssertEqual(restored.terminalType, source.terminalType)
+    XCTAssertEqual(restored.actions, source.actions)
+    XCTAssertEqual(restored.menuPreviewItems, source.menuPreviewItems)
+    XCTAssertEqual(try restored.template(for: "md"), .text("# {{文件名}}"))
+    let file = try FileCreator.createFile(
+      from: .custom("bin"), at: directory, bundle: .main,
+      template: restored.template(for: "custom.bin"))
+    XCTAssertEqual(try Data(contentsOf: file), bytes)
+  }
+
+  @MainActor
+  func testDamagedBackupAndInvalidTypesLeaveSettingsIntact() throws {
+    let model = try makeModel()
+    try model.setTemplate(.text("original"), for: "md")
+    let backup = try model.backup()
+    var bytes = try backup.encoded()
+    bytes[bytes.count / 2] ^= 1
+    XCTAssertThrowsError(try SettingsBackup.decode(bytes))
+    XCTAssertThrowsError(
+      try model.restore(
+        SettingsBackup(
+          settings: backup.settings,
+          displayMode: backup.displayMode, templates: ["custom.unknown": .text("invalid")])))
+    XCTAssertThrowsError(try model.setTemplate(.text("invalid"), for: "docx"))
+    XCTAssertThrowsError(try model.setTemplate(.file(Data("invalid".utf8)), for: "xlsx"))
+    XCTAssertThrowsError(try TemplateStore(settingsURL: directory).load("../settings"))
+    XCTAssertEqual(try model.template(for: "md"), .text("original"))
+    XCTAssertTrue(model.settingsMatchDisk())
+  }
+
+  @MainActor
+  func testRestoreFailureDiscardsOnlyStagedTemplates() throws {
+    let model = try makeModel()
+    try model.setTemplate(.text("import"), for: "md")
+    let backup = try model.backup()
+    try model.setTemplate(.text("keep"), for: "md")
+    let original = model.templateIDs
+    let url = directory.appendingPathComponent("settings.plist")
+    try FileManager.default.removeItem(at: url)
+    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+    XCTAssertThrowsError(try model.restore(backup))
+    XCTAssertEqual(model.templateIDs, original)
+    XCTAssertEqual(try model.template(for: "md"), .text("keep"))
+    XCTAssertEqual(
+      try FileManager.default.contentsOfDirectory(
+        atPath: directory.appendingPathComponent("Templates").path
+      ).count, 1)
+  }
+
+  @MainActor
   func testFailedWriteCanRetryWithLatestSettings() throws {
     let model = try makeModel()
     let url = directory.appendingPathComponent("settings.plist")

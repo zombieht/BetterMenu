@@ -168,6 +168,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
   func applicationWillTerminate(_ notification: Notification) {
     settingsModel.flushPendingSettings()
+    if let removal = settingsModel.removal {
+      settingsModel.finishRemoval(id: removal.id, undo: false)
+    }
   }
 
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

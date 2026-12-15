@@ -447,6 +447,7 @@ struct SharedSettingsPayload {
   let oldPathCopyEnabled: Bool?
   let terminalType: String?
   let actions: [FinderAction]?
+  var templateIDs: [String: String] = [:]
 }
 
 /// 统一从共享 plist 读取并序列化当前配置。
@@ -490,7 +491,8 @@ func readSharedSettings(from url: URL = BetterMenuShared.sharedSettingsUrl) -> S
     oldTerminalDirectEnabled: payload[BetterMenuShared.oldTerminalDirectEnabledKey] as? Bool,
     oldPathCopyEnabled: payload[BetterMenuShared.oldPathCopyEnabledKey] as? Bool,
     terminalType: payload[BetterMenuShared.terminalTypeKey] as? String,
-    actions: parsedActions
+    actions: parsedActions,
+    templateIDs: payload["templateIDs"] as? [String: String] ?? [:]
   )
 }
 

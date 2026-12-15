@@ -17,12 +17,15 @@ BetterMenu/
   AppDelegate.swift              # 主应用生命周期、窗口和 URL Scheme 路由
   main.swift                     # 主应用入口点
   BetterMenuShared.swift         # 共享核心：统一 FileDefinition、全局 constants 与公共映射函数
+  FileTemplate.swift             # 模板读写、校验、变量替换与自定义格式定义
   BetterMenuSecureRequest.swift  # 一次性安全请求的数据模型、原子写入、校验与消费（三 Target 共享的安全边界）
   Models/
+    SettingsBackup.swift           # 共享配置序列化、便携备份格式及校验
     BetterMenuSettingsModel.swift  # 设置页 UI 状态绑定与业务分发
   Views/
     BetterMenuSettingsView.swift   # SwiftUI 设置界面容器与侧边栏导航
     BetterMenuGeneralSettingsViews.swift    # 通用设置与右键快捷操作页面
+    TemplateSettingsViews.swift             # 模板编辑、预览和配置导入导出
     BetterMenuFileTypeSettingsViews.swift   # 新建文件类型、后缀标签与菜单预览
     BetterMenuPermissionAboutViews.swift    # 权限、Finder 重启与关于页面
     BetterMenuSettingsComponents.swift      # 设置分组、状态图标、页面标题与后缀流式布局
@@ -61,7 +64,15 @@ BetterMenuTests/
 
 设置模型将 300 毫秒内的连续修改合并写入共享配置。退出前 `applicationShouldTerminate` 先同步写入最新设置，写入失败时允许返回重试。运行状态检查将当前模型与共享 plist 逐项比对，不推断 Finder 已读取文件。设置测试使用临时 plist 和独立的偏好域，跳过系统登录项查询与图标预热。
 
+### 模板与配置迁移
+
+- `settings.plist` 中的 `templateIDs` 按菜单 ID 映射到随机 UUID，旧配置缺少此字段时使用默认模板。自定义内容单独存放在配置目录下的 `Templates/<UUID>.plist`。设置排序和开关不会重写模板。访达扩展仅在新建文件时读取对应模板，先确定无冲突文件名，再渲染文本。二进制文件不替换变量。
+- `.bettermenu` 是版本 1 的二进制 plist，内含配置、模板内容和 SHA-256 校验值。备份不保存本机模板引用。旧版已移除格式的启用标记（如 `json`）可随备份保留，不参与菜单排序或模板关联。校验值用于发现数据损坏，无法证明来源。恢复时先检查版本、菜单完整性、重复 ID、后缀、类型关联和大小，再为模板分配新 UUID。原子写入共享配置成功后才更新内存状态、本机偏好和图标缓存。提交失败只清理本次暂存的文件。
+- 仅在共享配置成功写入且撤销窗口结束后清理不再引用的模板。回归测试覆盖复合后缀、自动编号、变量渲染、后缀改名及撤销、配置往返、损坏备份和恢复失败。Office 测试使用扩展内置的三个文档逐字节比对。
+
 ### 设置页与访达菜单预览
+
+侧栏分为常规、管理和关于。通用设置展示启动偏好和菜单概览，右键菜单、文件模板、配置备份可独立访问。侧栏显示顺序由分组指定，快捷键沿用 `SettingsPage.allCases` 的声明顺序，保留 ⌘1–⌘4，新增 ⌘5–⌘7。文件类型卡片的悬浮按钮、右键菜单和模板列表共用 `TemplateEditor`。
 
 文件类型页按内容区实测宽度切换布局。两张卡片与间距共需 652 点，空间不足时改为上下布局，预览最多显示 8 行，页头和预览可双向跳转。预览和「试用菜单」共用 `menuPreviewItems`，内置类型使用与 Finder Sync 一致的 `FileDefinition.title`。试选仅定位预览行。右键操作与菜单预览共用 `ReorderList`。选中行使用浅色底纹，键盘焦点另加左侧短标记。插入线由临时手势状态驱动，向上移动时显示在目标行上沿，向下移动时显示在下沿，原位拖动不显示。拖动时根据列表相对窗口的位置和可见区域计算目标行，停在边缘时逐行滚动，松手后才更新模型。连续按键按稳定 ID 查询最新索引，避免使用旧行号。
 

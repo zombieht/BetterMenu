@@ -195,12 +195,6 @@ struct AboutPage: View {
       }
       .padding(.vertical, 28)
       .frame(maxWidth: .infinity)
-      .background(
-        LinearGradient(
-          colors: [.accentColor.opacity(0.13), .accentColor.opacity(0.03)],
-          startPoint: .topLeading, endPoint: .bottomTrailing
-        ), in: RoundedRectangle(cornerRadius: 16)
-      )
 
       SettingsSection {
         HStack(spacing: 12) {

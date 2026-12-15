@@ -8,6 +8,7 @@ enum FileCreator {
     let directory: URL
     let definition: FileDefinition
     let bundle: Bundle
+    let template: FileTemplate?
     private let fileManager = FileManager.default
 
     /// 执行物理文件的创建
@@ -15,7 +16,11 @@ enum FileCreator {
     func create() throws -> URL {
       let destination = try makeAvailableDestination()
 
-      try definition.contents(in: bundle).write(to: destination, options: .withoutOverwriting)
+      try template?.validate(for: definition)
+      let name = destination.lastPathComponent
+      let stem = definition.pathExtension.map { String(name.dropLast($0.count + 1)) } ?? name
+      let data = try template?.render(fileName: stem) ?? definition.contents(in: bundle)
+      try data.write(to: destination, options: .withoutOverwriting)
       if definition.shouldBeExecutable {
         try fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: destination.path)
       }
@@ -51,12 +56,12 @@ enum FileCreator {
   static func createFile(
     from definition: FileDefinition,
     at directory: URL,
-    bundle: Bundle
+    bundle: Bundle, template: FileTemplate? = nil
   ) throws -> URL {
     let request = FileCreationRequest(
       directory: directory,
       definition: definition,
-      bundle: bundle
+      bundle: bundle, template: template
     )
     return try request.create()
   }

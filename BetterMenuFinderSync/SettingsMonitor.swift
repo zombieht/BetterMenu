@@ -22,6 +22,7 @@ final class SettingsMonitor: @unchecked Sendable {
     let customExtensions: [String]
     let menuOrder: [String]?
     let actions: [FinderAction]
+    let templateIDs: [String: String]
   }
 
   /// 偏好设置发生变化时的回调
@@ -105,7 +106,7 @@ final class SettingsMonitor: @unchecked Sendable {
       enabledFileTypes: enabledIds,
       customExtensions: customExts,
       menuOrder: shared.menuOrder,
-      actions: finalActions
+      actions: finalActions, templateIDs: shared.templateIDs
     )
   }
 

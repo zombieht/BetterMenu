@@ -5,17 +5,17 @@ import UniformTypeIdentifiers
 // MARK: - 通用设置页面
 
 struct GeneralSettingsPage: View {
-  let proxy: ScrollViewProxy
+  let navigate: (SettingsPage) -> Void
   @EnvironmentObject private var model: BetterMenuSettingsModel
 
   var body: some View {
     VStack(alignment: .leading, spacing: 20) {
-      PageHeader(title: "通用设置", subtitle: "管理 BetterMenu 的启动方式和访达右键操作。")
+      PageHeader(title: "通用设置", subtitle: "设置启动方式和应用图标的位置。")
 
       SettingsSection {
         HStack(spacing: 12) {
           SettingsSymbol(name: "power")
-          SettingsRowHeader(title: "登录时启动", subtitle: "登录 macOS 后自动运行 BetterMenu。")
+          SettingsRowHeader(title: "登录时启动", subtitle: "登录 Mac 时自动打开 BetterMenu。")
           Spacer()
           Toggle("登录时启动", isOn: $model.launchAtLogin)
             .labelsHidden()
@@ -26,10 +26,34 @@ struct GeneralSettingsPage: View {
         DisplayModeSettingsRow()
       }
 
-      SettingsSection {
-        QuickAccessSettingsCard(proxy: proxy)
+      VStack(alignment: .leading, spacing: 10) {
+        Text("访达菜单").font(.headline)
+        SettingsSection {
+          shortcut(.actions, detail: "已启用 \(model.actions.filter(\.isEnabled).count) 项操作")
+          Divider().padding(.leading, 46)
+          shortcut(.fileTypes, detail: "\(model.menuPreviewItems.count) 种格式")
+          Divider().padding(.leading, 46)
+          shortcut(.templates, detail: "\(model.templateIDs.count) 个自定义模板")
+        }
       }
     }
+  }
+
+  private func shortcut(_ page: SettingsPage, detail: String) -> some View {
+    Button {
+      navigate(page)
+    } label: {
+      HStack(spacing: 12) {
+        SettingsSymbol(name: page.systemImage, tint: .secondary)
+        Text(page.title).fontWeight(.medium)
+        Spacer()
+        Text(detail).foregroundStyle(.secondary)
+        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(
+          .tertiary)
+      }
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
   }
 }
 
@@ -41,7 +65,7 @@ struct DisplayModeSettingsRow: View {
   var body: some View {
     HStack(spacing: 12) {
       SettingsSymbol(name: "menubar.rectangle")
-      SettingsRowHeader(title: "图标位置", subtitle: "选择从哪里打开 BetterMenu。")
+      SettingsRowHeader(title: "图标位置", subtitle: "从菜单栏或程序坞打开设置。")
       Spacer()
       Picker("图标位置", selection: displayModeBinding) {
         ForEach(BetterMenuDisplayMode.allCases) { mode in
@@ -64,21 +88,18 @@ struct DisplayModeSettingsRow: View {
 
 // MARK: - 右键快捷操作设置
 
-struct QuickAccessSettingsCard: View {
+struct ActionsPage: View {
   @State private var selectedAction: String?
   let proxy: ScrollViewProxy
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @EnvironmentObject private var model: BetterMenuSettingsModel
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 14) {
-      HStack(alignment: .center) {
-        SettingsRowHeader(
-          title: "右键操作",
-          subtitle: "已启用 \(model.actions.filter(\.isEnabled).count) 项，拖动或选中后按 ⌥↑ / ⌥↓ 排序。"
-        )
-
-        Spacer(minLength: 16)
+    VStack(alignment: .leading, spacing: 20) {
+      HStack(spacing: 10) {
+        PageHeader(
+          title: "右键菜单", subtitle: "已启用 \(model.actions.filter(\.isEnabled).count) 项，拖动可调整顺序。")
+        Spacer(minLength: 8)
         Menu {
           Menu("新建文件", systemImage: "doc.badge.plus") {
             if model.menuPreviewItems.isEmpty { Text("未启用新建文件类型") }
@@ -117,25 +138,29 @@ struct QuickAccessSettingsCard: View {
         addActionMenu
       }
 
-      ReorderList(
-        items: { model.actions }, rowHeight: 54, proxy: proxy, selection: $selectedAction,
-        move: model.moveAction
-      ) { action in
-        FinderActionSettingsRow(
-          action: action,
-          isEnabled: actionEnabledBinding(for: action),
-          isInstalled: model.isActionInstalled(action.id),
-          onRemove: canRemove(action)
-            ? {
-              model.removeEditorAction(id: action.id)
-            } : nil
-        )
-        .overlay(alignment: .bottom) {
-          if action.id != model.actions.last?.id { Divider().padding(.leading, 64) }
+      SettingsSection {
+        ReorderList(
+          items: { model.actions }, rowHeight: 54, proxy: proxy, selection: $selectedAction,
+          move: model.moveAction
+        ) { action in
+          FinderActionSettingsRow(
+            action: action,
+            isEnabled: actionEnabledBinding(for: action),
+            isInstalled: model.isActionInstalled(action.id),
+            onRemove: canRemove(action)
+              ? {
+                model.removeEditorAction(id: action.id)
+              } : nil
+          )
+          .overlay(alignment: .bottom) {
+            if action.id != model.actions.last?.id { Divider().padding(.leading, 64) }
+          }
         }
-      }
-      .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: model.actions.map(\.id))
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: model.actions.map(\.id))
 
+      }
+      Label("选中后按 ⌥↑ 或 ⌥↓ 排序，右键可移到首尾。", systemImage: "keyboard")
+        .font(.callout).foregroundStyle(.secondary)
     }
   }
 
@@ -173,7 +198,8 @@ struct QuickAccessSettingsCard: View {
         .font(.callout.weight(.medium))
     }
     .menuStyle(.button)
-    .buttonStyle(.bordered)
+    .buttonStyle(.borderedProminent)
+    .fixedSize()
   }
 
   private func actionEnabledBinding(for action: FinderAction) -> Binding<Bool> {
@@ -307,8 +333,14 @@ struct FinderActionSettingsRow: View {
       }
 
       if action.id == "terminal" && isEnabled {
+        let installed = model.installedTerminals
         Picker("默认终端", selection: $model.terminalType) {
-          ForEach(model.installedTerminals) { app in
+          if !installed.contains(where: { $0.id == model.terminalType }) {
+            let name =
+              TerminalApp.knownTerminals.first { $0.id == model.terminalType }?.name ?? "终端"
+            Text("\(name)（未检测到）").tag(model.terminalType)
+          }
+          ForEach(installed) { app in
             Text(app.name).tag(app.id)
           }
         }

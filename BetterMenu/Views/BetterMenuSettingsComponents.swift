@@ -9,7 +9,7 @@ struct PageHeader: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
       Text(title)
-        .font(.system(size: 26, weight: .bold))
+        .font(.system(size: 24, weight: .bold))
         .accessibilityAddTraits(.isHeader)
       if !subtitle.isEmpty {
         Text(subtitle)
@@ -17,6 +17,25 @@ struct PageHeader: View {
           .foregroundStyle(.secondary)
       }
     }
+  }
+}
+
+struct SettingsSearchField: View {
+  @Binding var text: String
+  let prompt: String
+
+  var body: some View {
+    HStack(spacing: 7) {
+      Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+      TextField(prompt, text: $text).textFieldStyle(.plain)
+      if !text.isEmpty {
+        Button("清除搜索", systemImage: "xmark.circle.fill") { text = "" }
+          .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary)
+      }
+    }
+    .padding(.horizontal, 10)
+    .frame(height: 30)
+    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 7))
   }
 }
 
@@ -48,10 +67,10 @@ struct SettingsSection<Content: View>: View {
     .frame(maxWidth: .infinity, alignment: .leading)
     .background(
       scheme == .dark ? Color.white.opacity(0.055) : Color(nsColor: .controlBackgroundColor),
-      in: RoundedRectangle(cornerRadius: 14)
+      in: RoundedRectangle(cornerRadius: 12)
     )
     .overlay {
-      RoundedRectangle(cornerRadius: 14)
+      RoundedRectangle(cornerRadius: 12)
         .strokeBorder(.quaternary, lineWidth: 1)
     }
   }

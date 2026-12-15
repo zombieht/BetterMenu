@@ -303,16 +303,7 @@ final class FinderSync: FIFinderSync {
     let builtIns = BetterMenuShared.supportedFileTypes.filter {
       snapshot.enabledFileTypes.contains($0.id)
     }
-    let customDefinitions = snapshot.customExtensions.map { fileExtension in
-      FileDefinition(
-        id: BetterMenuShared.customMenuId(for: fileExtension),
-        title: "新建 \(fileExtension.uppercased()) 文件",
-        menuTitle: "新建 \(fileExtension.uppercased()) 文件",
-        baseName: "新建 \(fileExtension.uppercased()) 文件",
-        pathExtension: fileExtension,
-        enabledByDefault: false
-      )
-    }
+    let customDefinitions = snapshot.customExtensions.map(FileDefinition.custom)
 
     return orderedDefinitions(builtIns + customDefinitions, menuOrder: snapshot.menuOrder)
   }
@@ -452,10 +443,14 @@ final class FinderSync: FIFinderSync {
     }
 
     do {
+      let templateID = settingsMonitor.getCurrentSnapshot().templateIDs[definition.id]
+      let template = try templateID.map {
+        try TemplateStore(settingsURL: BetterMenuShared.sharedSettingsUrl).load($0)
+      }
       let createdFileUrl = try FileCreator.createFile(
         from: definition,
         at: directory,
-        bundle: Bundle(for: FinderSync.self)
+        bundle: Bundle(for: FinderSync.self), template: template
       )
       revealCreatedFileIfNeeded(createdFileUrl, in: directory)
     } catch {
