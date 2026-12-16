@@ -127,7 +127,7 @@ xcodebuild \
 
 构建主 App 或 Finder Sync 扩展时必须固定复用项目 `DerivedData` 或 Xcode 默认路径中的一种，不得混用或为同一工作区创建多个临时 DerivedData 路径。`build_and_run.sh` 默认增量编译以复用该 `DerivedData`，需要全量重建时显式传入 `--clean`（`--clean-cache` 另行清空运行缓存）。`build_and_run.sh` 会在重新构建或清理当前项目的固定 DerivedData 前注销其中的开发扩展；注销必须在 `xcodebuild` 覆盖旧 `.appex` 前完成，否则旧插件 UUID 会残留在系统扩展列表中。脚本不会处理其他 DerivedData 或临时目录中的 BetterMenu 注册，`package.sh` 会在打包结束后注销临时 Release 产物。
 
-GitHub Actions 会在打包前执行代码风格检查与同一组测试，并检查测试产物中没有 `BetterMenu.app` 或 `BetterMenuFinderSync.appex`，防止 Scheme 配置回退。安全通信或 AppleScript 路径处理发生变化时，必须同步补充 `BetterMenuSecurityTests`；文件创建、复制、进度或取消逻辑发生变化时，必须同步补充 `BetterMenuCoreServiceTests`；设置持久化、排序、撤销、文件模板或配置备份恢复逻辑发生变化时，必须同步补充 `BetterMenuSettingsTests`。
+GitHub Actions 会在打包前执行代码风格检查与同一组测试，并检查测试产物中没有 `BetterMenu.app` 或 `BetterMenuFinderSync.appex`，防止 Scheme 配置回退。仅修改 Markdown 文档（`**/*.md`）、`docs/**` 或 `LICENSE` 的分支推送和 PR 会通过 `paths-ignore` 自动跳过编译，推送 `v*` 标签不受路径过滤影响，仍会触发完整发布流程。安全通信或 AppleScript 路径处理发生变化时，必须同步补充 `BetterMenuSecurityTests`；文件创建、复制、进度或取消逻辑发生变化时，必须同步补充 `BetterMenuCoreServiceTests`；设置持久化、排序、撤销、文件模板或配置备份恢复逻辑发生变化时，必须同步补充 `BetterMenuSettingsTests`。
 
 测试结果会以 `.xcresult` 包上传为 `BetterMenu-TestResults` 工件（无论成败），打包日志上传为 `BetterMenu-BuildLog`，均保留 14 天。打包失败时，Build and Package 步骤会先列出前 20 条匹配的错误或链接器诊断，再显示最后 200 行日志。需要完整上下文时下载对应工件。
 

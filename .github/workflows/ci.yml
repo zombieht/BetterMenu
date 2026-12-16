@@ -3,14 +3,24 @@
 
 name: CI
 
-# 触发条件：当推送或创建针对 main、master 分支的 PR，或者推送 v 开头的 tag 时触发
+# 触发条件：当推送或创建针对 main、master 分支的 PR，或者推送 v 开头的 tag 时触发。
+# 仅变更 Markdown 文档或 docs/ 资源时跳过分支推送与 PR 的编译；
+# GitHub Actions 不会对 tag 推送评估 paths-ignore，因此推送 v* 标签发布 Release 不受影响。
 on:
   push:
     branches: [ main, master ]
     tags:
       - 'v*'
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'LICENSE'
   pull_request:
     branches: [ main, master ]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'LICENSE'
 
 # 允许工作流向仓库写入内容，以创建和发布 GitHub Release
 permissions:
