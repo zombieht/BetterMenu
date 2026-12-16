@@ -48,21 +48,22 @@ BetterMenuFinderSync/
   Resources/Templates/           # Word/Excel/PPTX 内置空白二进制模板文件
 
 BetterMenuTests/
-  BetterMenuSecurityTests.swift  # 一次性请求、URL 路由、AppleScript 路径与设置迁移测试
-  BetterMenuCoreServiceTests.swift  # 文件创建、复制进度、取消与路径边界测试
-  BetterMenuSettingsTests.swift  # 设置落盘、排序与撤销回归测试
+  BetterMenuSecurityTests.swift     # 一次性请求、URL 路由、AppleScript 路径与设置迁移测试
+  BetterMenuCoreServiceTests.swift  # 文件创建、并发防重名、复制进度、取消与路径边界测试
+  BetterMenuSettingsTests.swift     # 设置落盘、排序、撤销、文件模板与配置备份恢复测试
 ```
 
 ### 共享配置机制
 
 主 App 与 FinderSync 扩展运行在不同的进程中，二者通过用户主目录下的 plist 文件共享偏好配置：
-- **偏好设置路径**：`~/Library/Application Support/BetterMenu/settings.plist`
+- **偏好设置路径**：`~/Library/Application Support/BetterMenu/settings.plist`（及同目录镜像 `settings.plist.lastgood`、导入前副本 `settings.plist.previous.bettermenu` / `settings.plist.partial.bettermenu`）
+- **自定义模板目录**：`~/Library/Application Support/BetterMenu/Templates/`（按 `<UUID>.plist` 独立存放）
 - **图标缓存路径**：`~/Library/Caches/BetterMenu/icon_cache.plist`
 - **一次性请求目录**：`~/Library/Application Support/BetterMenu/Requests/`
 
 共享数据模型 `FileDefinition`、`FinderAction` 和键名统一在 `BetterMenuShared.swift` 中管理。新增需要两个 Target 同时读取的数据定义时，必须直接归入共享层，禁止在调用方重复定义常量或硬编码字面量。自定义菜单 ID 只能通过 `BetterMenuShared.customMenuId(for:)` 与 `customExtension(fromMenuId:)` 构造与解析，菜单图标尺寸统一取 `BetterMenuShared.menuIconSize`（图标缓存按此尺寸预渲染，两侧取值不一致会导致缓存图标被系统再次缩放而模糊）。
 
-设置模型将 300 毫秒内的连续修改合并写入共享配置。退出前 `applicationShouldTerminate` 先同步写入最新设置，写入失败时允许返回重试。运行状态检查将当前模型与共享 plist 逐项比对，不推断 Finder 已读取文件。设置测试使用临时 plist 和独立的偏好域，跳过系统登录项查询与图标预热。
+设置模型将 300 毫秒内的连续修改合并写入共享配置。退出前 `applicationShouldTerminate` 会依次拦截进行中的配置备份任务、提示未保存的模板草稿、同步刷写最新待定设置（写入失败时允许返回设置页重试），最后交由文件传输服务检查进行中的复制任务。运行状态检查将当前模型与共享 plist 逐项比对，不推断 Finder 已读取文件。设置测试使用临时 plist 和独立的偏好域，跳过系统登录项查询与图标预热。
 
 ### 模板与配置迁移
 
@@ -126,7 +127,7 @@ xcodebuild \
 
 构建主 App 或 Finder Sync 扩展时必须固定复用项目 `DerivedData` 或 Xcode 默认路径中的一种，不得混用或为同一工作区创建多个临时 DerivedData 路径。`build_and_run.sh` 默认增量编译以复用该 `DerivedData`，需要全量重建时显式传入 `--clean`（`--clean-cache` 另行清空运行缓存）。`build_and_run.sh` 会在重新构建或清理当前项目的固定 DerivedData 前注销其中的开发扩展；注销必须在 `xcodebuild` 覆盖旧 `.appex` 前完成，否则旧插件 UUID 会残留在系统扩展列表中。脚本不会处理其他 DerivedData 或临时目录中的 BetterMenu 注册，`package.sh` 会在打包结束后注销临时 Release 产物。
 
-GitHub Actions 会在打包前执行代码风格检查与同一组测试，并检查测试产物中没有 `BetterMenu.app` 或 `BetterMenuFinderSync.appex`，防止 Scheme 配置回退。安全通信或 AppleScript 路径处理发生变化时，必须同步补充 `BetterMenuSecurityTests`；文件创建、复制、进度或取消逻辑发生变化时，必须同步补充 `BetterMenuCoreServiceTests`。
+GitHub Actions 会在打包前执行代码风格检查与同一组测试，并检查测试产物中没有 `BetterMenu.app` 或 `BetterMenuFinderSync.appex`，防止 Scheme 配置回退。安全通信或 AppleScript 路径处理发生变化时，必须同步补充 `BetterMenuSecurityTests`；文件创建、复制、进度或取消逻辑发生变化时，必须同步补充 `BetterMenuCoreServiceTests`；设置持久化、排序、撤销、文件模板或配置备份恢复逻辑发生变化时，必须同步补充 `BetterMenuSettingsTests`。
 
 测试结果会以 `.xcresult` 包上传为 `BetterMenu-TestResults` 工件（无论成败），打包日志上传为 `BetterMenu-BuildLog`，均保留 14 天。打包失败时，Build and Package 步骤会先列出前 20 条匹配的错误或链接器诊断，再显示最后 200 行日志。需要完整上下文时下载对应工件。
 
