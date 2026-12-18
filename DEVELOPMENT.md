@@ -6,6 +6,27 @@
 
 ---
 
+## 本地开发命令
+
+使用 Xcode 16 或更高版本，在项目根目录执行 `./script/build_and_run.sh [选项] [动作]`。默认执行 `run`，会注册开发版扩展并重启访达。
+
+| 动作 | 用途 |
+| --- | --- |
+| `run` / `debug` | 增量编译并启动，或通过 LLDB 调试 |
+| `register` | 编译、注册扩展并重启访达，不启动主应用 |
+| `verify` | 检查扩展注册和启用状态，核对主应用与扩展的运行路径 |
+| `logs` / `telemetry` | 查看实时日志，或按 BetterMenu 子系统过滤 |
+| `format` / `lint` | 格式化 Swift 源码，或仅检查风格 |
+| `clean` | 清理构建缓存和应用运行缓存，不启动应用 |
+
+选项放在动作前。`--no-build` 复用现有产物，`--no-restart-finder` 跳过重启访达，`--clean` 清理构建缓存，`--clean-cache` 清理应用运行缓存。
+
+```bash
+./script/build_and_run.sh --no-build verify
+./script/build_and_run.sh --clean --clean-cache run
+./script/package.sh  # 生成 Release 版 DMG 和 ZIP
+```
+
 ## 🏗 开发与架构规范
 
 为了保持项目的可维护性，开发时请遵循以下规范：
