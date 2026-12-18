@@ -76,7 +76,7 @@ usage() {
   debug                    编译并在 lldb 调试器中启动应用程序
   logs                     启动应用程序并实时流式查看其系统日志
   telemetry                启动应用程序并过滤 subsystem == "$BUNDLE_ID" 的遥测日志
-  verify                   校验应用程序运行状态以及 FinderSync 扩展激活状态
+  verify                   校验扩展唯一注册、启用状态及主程序和扩展的运行路径
   format                   按 .swift-format 就地格式化全部 Swift 源码 (与 CI 门禁同一规则)
   lint                     仅检查代码风格，不修改文件 (CI 使用的校验方式)
   clean                    仅清理 DerivedData 构建缓存和 App 运行时缓存
@@ -176,63 +176,65 @@ unregister_build_product() {
   fi
 }
 
-# 注销其他 DerivedData 或临时目录中的 BetterMenu 开发构建，避免系统扩展列表重复。
-# unregister_other_build_products() {
-#   if [[ ! -x "$LSREGISTER" ]]; then
-#     return
-#   fi
+# 保留启用标记和完整路径，忽略 pluginkit 的汇总行。-A -D 同时列出旧版本和重复注册。
+extension_registrations() {
+  /usr/bin/pluginkit -m -A -D -v -i "$EXTENSION_BUNDLE_ID" |
+    awk -F '\t' 'NF >= 4 { print substr($1, 1, 1) $NF }'
+}
 
-#   local registered_app
-#   while IFS= read -r registered_app; do
-#     if [[ -z "$registered_app" || "$registered_app" == "$APP_BUNDLE" ]]; then
-#       continue
-#     fi
+# 仅按完整路径注销安装版扩展，避免按共享标识误操作其他构建。
+unregister_installed_extension() {
+  local installed="/Applications/$APP_NAME.app/Contents/PlugIns/$EXTENSION_NAME.appex"
+  local registrations entry
+  registrations="$(extension_registrations)"
+  while IFS= read -r entry; do
+    if [[ "${entry:1}" == "$installed" ]]; then
+      log_info "检测到安装版扩展，正在注销: $installed"
+      /usr/bin/pluginkit -r "$installed"
+      break
+    fi
+  done <<< "$registrations"
+}
 
-#     case "$registered_app" in
-#       */DerivedData/Build/Products/*/"$APP_NAME.app"|\
-#       /private/tmp/BetterMenu*/Build/Products/*/"$APP_NAME.app"|\
-#       /private/var/folders/*/BetterMenu*/Build/Products/*/"$APP_NAME.app")
-#         log_info "正在注销其他 BetterMenu 开发构建: $registered_app"
-#         local registered_extension
-#         registered_extension="$registered_app/Contents/PlugIns/$EXTENSION_NAME.appex"
-#         /usr/bin/pluginkit \
-#           -r "$registered_extension" >/dev/null 2>&1 || true
-#         "$LSREGISTER" -u "$registered_app" >/dev/null 2>&1 || true
-#         ;;
-#     esac
-#   done < <(
-#     "$LSREGISTER" -dump 2>/dev/null | awk -v bundle_id="$BUNDLE_ID" '
-#       function emit_record() {
-#         if (path != "" && identifier == bundle_id) {
-#           print path
-#         }
-#         path = ""
-#         identifier = ""
-#       }
+# Finder 重启后异步加载扩展，等待进程稳定并检查当前用户的所有同名进程。
+verify_extension() {
+  local expected="$APP_EXTENSION/Contents/MacOS/$EXTENSION_NAME"
+  local attempt paths registrations
+  for ((attempt = 0; attempt < 10; attempt++)); do
+    sleep 0.5
+    paths="$(running_binaries "$EXTENSION_NAME")"
+    if [[ "$paths" == "$expected" ]]; then
+      break
+    fi
+  done
 
-#       /^-+$/ {
-#         emit_record()
-#         next
-#       }
+  registrations="$(extension_registrations)"
+  if [[ "$registrations" != "+$APP_EXTENSION" ]]; then
+    log_error "预期仅启用 $APP_EXTENSION，实际注册记录如下："
+    printf '%s\n' "${registrations:-无注册记录}" >&2
+    return 1
+  fi
+  log_success "仅注册并启用了开发版扩展: $APP_EXTENSION"
+  if [[ -z "$paths" ]]; then
+    log_warn "未检测到扩展进程，请打开访达窗口后重试 verify。"
+    if [[ "$ACTION" == "verify" ]]; then
+      return 1
+    fi
+    return 0
+  fi
+  if [[ "$paths" != "$expected" ]]; then
+    log_error "扩展进程路径与开发版不符: $paths"
+    return 1
+  fi
+  log_success "扩展运行路径已确认: $paths"
+}
 
-#       /^path:/ {
-#         path = $0
-#         sub(/^path:[[:space:]]+/, "", path)
-#         sub(/[[:space:]]+\(0x[[:xdigit:]]+\)$/, "", path)
-#         next
-#       }
-
-#       /^identifier:/ {
-#         identifier = $0
-#         sub(/^identifier:[[:space:]]+/, "", identifier)
-#       }
-
-#       END {
-#         emit_record()
-#       }
-#     '
-#   )
-# }
+running_binaries() {
+  local pid
+  while IFS= read -r pid; do
+    /bin/ps -ww -p "$pid" -o comm= || continue
+  done < <(/usr/bin/pgrep -u "$USER" -x "$1" || true) | sort -u
+}
 
 # 安全地清理编译缓存，避免危险删除
 clean_derived_data() {
@@ -291,8 +293,6 @@ build_app() {
   pkill -u "$USER" -x "$APP_NAME" >/dev/null 2>&1 || true
   pkill -u "$USER" -x "$EXTENSION_NAME" >/dev/null 2>&1 || true
 
-  # unregister_other_build_products
-
   # 必须在 xcodebuild 覆盖旧 appex 前注销，否则旧插件 UUID 会残留在系统扩展列表中。
   unregister_build_product
 
@@ -316,10 +316,11 @@ build_app() {
 # 注册 FinderSync 插件到系统 LaunchServices 中
 refresh_extension_registration() {
   if [[ ! -d "$APP_EXTENSION" ]]; then
-    log_warn "找不到 Finder Sync 插件产物: $APP_EXTENSION，跳过注册。"
-    return
+    log_error "找不到 Finder Sync 插件产物: $APP_EXTENSION"
+    return 1
   fi
 
+  unregister_installed_extension
   log_info "正在注册 Finder Sync 插件..."
 
   # 使用 lsregister 建立关联
@@ -331,13 +332,8 @@ refresh_extension_registration() {
 
   # 使用 pluginkit 进行强制更新
   /usr/bin/pluginkit -r "$APP_EXTENSION" >/dev/null 2>&1 || true
-  /usr/bin/pluginkit -a "$APP_EXTENSION" >/dev/null 2>&1 || true
-  
-  if /usr/bin/pluginkit -e use -i "$EXTENSION_BUNDLE_ID" >/dev/null 2>&1; then
-    log_success "扩展已成功激活 ($EXTENSION_BUNDLE_ID)"
-  else
-    log_warn "未能激活扩展 ($EXTENSION_BUNDLE_ID)，可能需要在 '系统设置 -> 延伸功能' 中手动勾选。"
-  fi
+  /usr/bin/pluginkit -a "$APP_EXTENSION"
+  /usr/bin/pluginkit -e use -i "$EXTENSION_BUNDLE_ID"
 }
 
 # 重启 Finder 以应用注册信息
@@ -415,6 +411,9 @@ build_app
 if [[ "$NO_BUILD" == "false" || "$ACTION" == "register" ]]; then
   refresh_extension_registration
   restart_finder
+  verify_extension
+elif [[ "$ACTION" == "verify" ]]; then
+  verify_extension
 fi
 
 # ------------------------------------------------------------------------------
@@ -446,17 +445,17 @@ case "$ACTION" in
     /usr/bin/log stream --info --style compact --predicate "subsystem == \"$BUNDLE_ID\""
     ;;
   verify)
-    open_app
-    sleep 1
-    log_info "正在验证组件状态..."
-    if pgrep -x "$APP_NAME" >/dev/null; then
-      log_success "主程序运行状态: 正常运行中 (PID: $(pgrep -x "$APP_NAME"))"
-    else
-      log_error "主程序运行状态: 未运行"
+    if [[ "$(running_binaries "$APP_NAME")" != "$APP_BINARY" ]]; then
+      open_app
+      sleep 1
     fi
-    
-    echo "FinderSync 扩展激活状态："
-    /usr/bin/pluginkit -m -i "$EXTENSION_BUNDLE_ID" || true
+    log_info "正在验证组件状态..."
+    app_paths="$(running_binaries "$APP_NAME")"
+    if [[ "$app_paths" != "$APP_BINARY" ]]; then
+      log_error "主程序运行路径异常: ${app_paths:-未运行}"
+      exit 1
+    fi
+    log_success "主程序运行路径已确认: $app_paths"
     ;;
   clean)
     # 已在步骤 A 中执行并退出，此处为防万一的占位

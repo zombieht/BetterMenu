@@ -140,6 +140,8 @@ xattr -cr /Applications/BetterMenu.app
 ./script/build_and_run.sh run
 ```
 
+开发脚本在注册开发版前会自动注销 `/Applications/BetterMenu.app` 中的同名访达扩展，保留安装版应用本体。运行 `./script/build_and_run.sh verify` 可检查是否只启用了开发版扩展，并核对主程序和扩展的运行路径。
+
 该脚本默认使用增量编译，日常改动只重新编译受影响的文件。需要全量重建时追加 `--clean`，需要一并清空运行缓存时追加 `--clean-cache`；`./script/build_and_run.sh clean` 会同时清理两者。
 
 清理 App 运行缓存后启动：
@@ -197,6 +199,10 @@ xattr -cr /Applications/BetterMenu.app
 ---
 
 ## 📝 更新日志
+
+### v2.1.1 (2026-12-18)
+- 修复添加文件类型时菜单预览滚动条短暂闪烁的问题。
+- 自定义后缀输入框始终展开，添加成功后可直接继续输入。
 
 ### v2.1.0 (2026-12-15)
 - **文件模板**：支持自定义文本与二进制文件模板，提供 `{{文件名}}`、`{{日期}}`、`{{时间}}` 变量替换预览、Office 文档结构校验，以及模板异常诊断与修复入口。
