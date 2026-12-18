@@ -5,7 +5,7 @@
 <h1 align="center">BetterMenu</h1>
 
 <p align="center">
-  <strong>在 macOS 访达里右键新建文件、打开终端或编辑器、复制路径和发送文件。</strong>
+  <strong>BetterMenu 是一款功能强大的 macOS 右键菜单增强工具，让 macOS 的右键菜单像 Windows 一样高效好用。</strong>
 </p>
 
 <p align="center">
