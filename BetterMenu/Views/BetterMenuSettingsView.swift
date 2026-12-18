@@ -53,7 +53,6 @@ private final class PageOffsets {
 struct BetterMenuSettingsView: View {
   @State private var formatQuery = ""
   @State private var suffixDraft = ""
-  @State private var addingSuffix = false
   @State private var templateQuery = ""
   @State private var customOnly = false
   @State private var offsets = PageOffsets()
@@ -264,7 +263,7 @@ struct BetterMenuSettingsView: View {
       }
     case .fileTypes:
       FileTypesPage(
-        proxy: proxy, customExtension: $suffixDraft, adding: $addingSuffix, search: $formatQuery)
+        proxy: proxy, customExtension: $suffixDraft, search: $formatQuery)
     case .about:
       AboutPage()
     }

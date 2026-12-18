@@ -6,7 +6,6 @@ import SwiftUI
 struct FileTypesPage: View {
   let proxy: ScrollViewProxy
   @Binding var customExtension: String
-  @Binding var adding: Bool
   @Binding var search: String
   @State private var wide = false
   @State private var editingTemplate: FileDefinition?
@@ -37,7 +36,7 @@ struct FileTypesPage: View {
       }
       layout {
         FileTypesCard(
-          editingTemplate: $editingTemplate, customExtension: $customExtension, adding: $adding,
+          editingTemplate: $editingTemplate, customExtension: $customExtension,
           search: $search
         )
         .frame(minWidth: wide ? Self.formatsWidth : nil, maxWidth: .infinity)
@@ -66,7 +65,6 @@ struct FileTypesCard: View {
   @Binding var editingTemplate: FileDefinition?
   @EnvironmentObject private var model: BetterMenuSettingsModel
   @Binding var customExtension: String
-  @Binding var adding: Bool
   @FocusState private var editingSuffix: Bool
   @Binding var search: String
   private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -131,45 +129,25 @@ struct FileTypesCard: View {
             }
           }
         }
+      }
 
-        if query.isEmpty || !suffixes.isEmpty || adding { Divider() }
+      Divider()
+      Text("自定义后缀").font(.headline)
+      HStack(spacing: 8) {
+        TextField("多个后缀用逗号或空格分隔", text: $customExtension)
+          .textFieldStyle(.roundedBorder)
+          .focused($editingSuffix)
+          .onSubmit(addCustomExtension)
+          .accessibilityLabel("自定义文件扩展名")
+        Button("添加", action: addCustomExtension)
+          .buttonStyle(.borderedProminent)
+          .disabled(customExtension.isEmpty || validationMessage != nil)
       }
-      if query.isEmpty || !suffixes.isEmpty || adding {
-        HStack {
-          Text("自定义后缀").font(.headline)
-          Spacer()
-          Button(adding ? "取消" : "添加后缀", systemImage: adding ? "xmark" : "plus") {
-            adding.toggle()
-            customExtension = ""
-          }
-          .buttonStyle(.plain).labelStyle(.iconOnly)
-          .frame(width: 20, height: 20)
-          .help(adding ? "取消添加" : "添加后缀")
-        }
-      }
-      if adding {
-        HStack(spacing: 8) {
-          TextField("多个后缀用逗号或空格分隔", text: $customExtension)
-            .textFieldStyle(.roundedBorder)
-            .focused($editingSuffix)
-            .onAppear { editingSuffix = true }
-            .onSubmit(addCustomExtension)
-            .accessibilityLabel("自定义文件扩展名")
-          Button("添加", action: addCustomExtension)
-            .buttonStyle(.borderedProminent)
-            .disabled(customExtension.isEmpty || validationMessage != nil)
-        }
-        if let validationMessage {
-          Label(validationMessage, systemImage: "exclamationmark.circle")
-            .foregroundStyle(.secondary)
-            .font(.callout)
-            .fixedSize(horizontal: false, vertical: true)
-        }
-      } else if model.customExtensions.isEmpty && query.isEmpty {
-        Button("添加常用的文件后缀…") {
-          adding = true
-        }
-        .buttonStyle(.plain).foregroundStyle(.secondary).font(.callout)
+      if let validationMessage {
+        Label(validationMessage, systemImage: "exclamationmark.circle")
+          .foregroundStyle(.secondary)
+          .font(.callout)
+          .fixedSize(horizontal: false, vertical: true)
       }
       if !suffixes.isEmpty {
         FlowLayout(spacing: 8) {
@@ -192,7 +170,7 @@ struct FileTypesCard: View {
       model.addExtensions(model.parseExtensions(customExtension))
     else { return }
     customExtension = ""
-    adding = false
+    editingSuffix = true
     search = ""
   }
 }
@@ -352,6 +330,9 @@ struct MenuPreviewCard: View {
   var body: some View {
     let items = model.menuPreviewItems
     let ids = items.map(\.id)
+    let visibleRows = min(items.count, backToFormats == nil ? 10 : 8)
+    let rowHeight: CGFloat = 32
+    let animation: Animation? = reduceMotion ? nil : .easeOut(duration: 0.16)
     SettingsSection {
       HStack {
         Text("菜单预览")
@@ -386,9 +367,13 @@ struct MenuPreviewCard: View {
           ScrollViewReader { proxy in
             ScrollView {
               ReorderList(
-                items: { model.menuPreviewItems }, rowHeight: 32, proxy: proxy,
+                items: { model.menuPreviewItems }, rowHeight: rowHeight, proxy: proxy,
                 selection: $selection,
-                move: model.moveMenuPreviewItem
+                move: { source, destination in
+                  withAnimation(animation) {
+                    model.moveMenuPreviewItem(from: source, to: destination)
+                  }
+                }
               ) { item in
                 HStack(spacing: 8) {
                   FileTypeIconView(fileTypeId: item.id)
@@ -402,23 +387,26 @@ struct MenuPreviewCard: View {
                   ReorderHandle()
                 }
                 .padding(.horizontal, 9)
-                .frame(height: 32)
+                .frame(height: rowHeight)
                 .background(
                   Color.accentColor.opacity(highlighted == item.id ? 0.12 : 0),
                   in: RoundedRectangle(cornerRadius: 7)
                 )
+                .animation(animation, value: highlighted == item.id)
                 .help(item.title)
               }
             }
-            .frame(height: CGFloat(min(items.count, backToFormats == nil ? 10 : 8)) * 32)
+            .frame(height: CGFloat(visibleRows) * rowHeight)
             .onChange(of: backToFormats != nil) {
-              if let selection { proxy.scrollTo(selection) }
+              if items.count > visibleRows, let selection { proxy.scrollTo(selection) }
             }
             .task(id: highlighted) {
               guard let highlighted else { return }
-              await Task.yield()
-              guard !Task.isCancelled else { return }
-              proxy.scrollTo(highlighted, anchor: .center)
+              if items.count > visibleRows {
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                proxy.scrollTo(highlighted, anchor: .center)
+              }
               try? await Task.sleep(for: .milliseconds(1100))
               if !Task.isCancelled { self.highlighted = nil }
             }
@@ -461,7 +449,5 @@ struct MenuPreviewCard: View {
       if let selection, !after.contains(selection) { self.selection = nil }
       highlighted = after.first { !before.contains($0) }
     }
-    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: ids)
-    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: highlighted)
   }
 }
