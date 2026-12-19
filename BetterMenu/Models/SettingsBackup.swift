@@ -5,10 +5,14 @@ import Foundation
 struct MenuSettings: Codable, Equatable, Sendable {
   let enabledFileTypes: [String]
   let customExtensions: [String]
-  let menuOrder: [String]
+  var menuOrder: [String]
   let terminalType: String
   let actions: [FinderAction]
   var templateIDs: [String: String]
+
+  var enabledBuiltInCount: Int {
+    Set(enabledFileTypes).intersection(BetterMenuShared.supportedFileTypes.map(\.id)).count
+  }
 
   func write(to url: URL) throws {
     try FileManager.default.createDirectory(
@@ -16,6 +20,16 @@ struct MenuSettings: Codable, Equatable, Sendable {
     let encoder = PropertyListEncoder()
     encoder.outputFormat = .xml
     try encoder.encode(self).write(to: url, options: .atomic)
+  }
+
+  /// 本地偏好与跨版本备份共用排序规则。只保留首次出现的有效项，再按默认顺序补齐。
+  static func normalizedMenuOrder(_ order: [String], customExtensions: [String]) -> [String] {
+    let allIDs =
+      BetterMenuShared.supportedFileTypes.map(\.id)
+      + customExtensions.map(BetterMenuShared.customMenuId(for:))
+    var remaining = Set(allIDs)
+    let retained = order.filter { remaining.remove($0) != nil }
+    return retained + allIDs.filter { remaining.remove($0) != nil }
   }
 
   static func suffixError(_ suffix: String) -> String? {
@@ -49,10 +63,10 @@ struct SettingsBackup: Codable, Sendable {
   }
 
   func encoded() throws -> Data {
-    try validate()
+    let backup = try validate()
     let encoder = PropertyListEncoder()
     encoder.outputFormat = .binary
-    let content = try encoder.encode(self)
+    let content = try encoder.encode(backup)
     let data = try encoder.encode(
       Package(
         version: 1, content: content,
@@ -67,26 +81,27 @@ struct SettingsBackup: Codable, Sendable {
       package.version == 1, Data(SHA256.hash(data: package.content)) == package.checksum,
       let result = try? decoder.decode(Self.self, from: package.content)
     else { throw TemplateError("备份格式不支持或内容已损坏，请选择有效的 BetterMenu 备份。") }
-    try result.validate()
-    return result
+    return try result.validate()
   }
 
-  func validate() throws {
+  /// 先校验原始数据，再返回供预览、恢复和导出使用的当前版本备份。
+  @discardableResult
+  func validate() throws -> SettingsBackup {
     let types = BetterMenuShared.supportedFileTypes
     let builtIn = Set(types.map(\.id))
     let suffixes = settings.customExtensions
     let actions = settings.actions
     let ids = Set(actions.map(\.id))
+    // 已下架的内置类型可能处于未启用状态，因此不能只依据 enabledFileTypes 判断。
+    func isBuiltInOrLegacyID(_ id: String) -> Bool {
+      builtIn.contains(id)
+        || (!id.hasPrefix(BetterMenuShared.customMenuIdPrefix)
+          && MenuSettings.suffixError(id) == nil)
+    }
     guard settings.templateIDs.isEmpty,
       BetterMenuDisplayMode(rawValue: displayMode) != nil,
       TerminalApp.knownTerminals.contains(where: { $0.id == settings.terminalType }),
-      // 历史版本可能启用了现已移除的格式（如 json）。保留标记，
-      // 菜单和模板仍只接受当前定义与明确添加的自定义后缀。
-      settings.enabledFileTypes.allSatisfy({
-        builtIn.contains($0)
-          || (!$0.hasPrefix(BetterMenuShared.customMenuIdPrefix)
-            && MenuSettings.suffixError($0) == nil)
-      }),
+      settings.enabledFileTypes.allSatisfy(isBuiltInOrLegacyID),
       Set(settings.enabledFileTypes).count == settings.enabledFileTypes.count,
       Set(suffixes).count == suffixes.count,
       suffixes.allSatisfy({ MenuSettings.suffixError($0) == nil }),
@@ -99,9 +114,12 @@ struct SettingsBackup: Codable, Sendable {
     else { throw TemplateError("备份中的菜单、文件后缀或应用设置无效。") }
     let definitions = types + suffixes.map(FileDefinition.custom)
     let known = Dictionary(uniqueKeysWithValues: definitions.map { ($0.id, $0) })
-    guard Set(settings.menuOrder) == Set(known.keys), settings.menuOrder.count == known.count else {
-      throw TemplateError("备份中的文件类型顺序不完整或包含重复项。")
-    }
+    // 只有内置类型集合可随版本变化。自定义项必须与备份声明逐一对应。
+    let order = Set(settings.menuOrder)
+    guard order.count == settings.menuOrder.count,
+      suffixes.allSatisfy({ order.contains(BetterMenuShared.customMenuId(for: $0)) }),
+      order.allSatisfy({ known[$0] != nil || isBuiltInOrLegacyID($0) })
+    else { throw TemplateError("备份中的文件类型顺序包含重复项、无效类型或缺少自定义后缀。") }
     var total = 0
     for (id, template) in templates {
       guard let type = known[id] else { throw TemplateError("模板未关联到有效的文件类型。") }
@@ -109,6 +127,10 @@ struct SettingsBackup: Codable, Sendable {
       total += template.storageBytes
       guard total <= Self.maxBytes else { throw TemplateError("模板总大小超过 64 MB。") }
     }
+    var normalized = settings
+    normalized.menuOrder = MenuSettings.normalizedMenuOrder(
+      settings.menuOrder, customExtensions: suffixes)
+    return SettingsBackup(settings: normalized, displayMode: displayMode, templates: templates)
   }
 }
 
@@ -209,8 +231,7 @@ struct SettingsSnapshot: Sendable, Equatable {
   func stage(
     _ backup: SettingsBackup, preserveCurrent: Bool, allowingMissing: [String: String] = [:]
   ) throws -> StagedRestore {
-    try backup.validate()
-    var next = backup.settings
+    var next = try backup.validate().settings
     let temporary = rollbackURL.appendingPathExtension(UUID().uuidString)
     do {
       for (id, value) in backup.templates { next.templateIDs[id] = try store.save(value) }

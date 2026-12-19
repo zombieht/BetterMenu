@@ -505,7 +505,7 @@ struct BackupPage: View {
     let changes: [String] = [
       current.actions == settings.actions
         ? "右键操作不变" : "右键操作、开关或顺序将更新（\(current.actions.count) → \(settings.actions.count) 项）",
-      "已启用格式  \(current.enabledFileTypes.count) → \(settings.enabledFileTypes.count)",
+      "已启用内置格式  \(current.enabledBuiltInCount) → \(settings.enabledBuiltInCount)",
       "自定义后缀  \(current.customExtensions.count) → \(settings.customExtensions.count)",
       "自定义模板  \(current.templateIDs.count) → \(backup.templates.count)",
       templateChanges,

@@ -59,7 +59,7 @@
   <img src="docs/screenshots/screenshot_new_file_types.png" alt="BetterMenu 新建文件类型" width="48%" />
 </p>
 
-更换设备时，可以在「配置备份」里把菜单设置和模板一起导出为 `.bettermenu` 文件。导入会覆盖现有设置和模板，详见[备份与恢复](docs/USAGE.md#配置备份与恢复)。
+更换设备时，可以在「配置备份」里把菜单设置和模板一起导出为 `.bettermenu` 文件。跨版本导入时，原有格式的相对顺序不变，新增格式排在末尾。导入会覆盖现有设置和模板，详见[备份与恢复](docs/USAGE.md#配置备份与恢复)。
 
 ## 右键看不到菜单？
 

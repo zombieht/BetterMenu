@@ -371,7 +371,7 @@ final class BetterMenuSettingsModel: ObservableObject {
 
     let finalDefaultOrder =
       defaultTypes + storedCustomExtensions.map { BetterMenuShared.customMenuId(for: $0) }
-    menuOrder = Self.normalizedMenuOrder(
+    menuOrder = MenuSettings.normalizedMenuOrder(
       sharedSettings.menuOrder ?? defaults.stringArray(forKey: Self.menuOrderKey)
         ?? finalDefaultOrder,
       customExtensions: storedCustomExtensions
@@ -551,7 +551,7 @@ final class BetterMenuSettingsModel: ObservableObject {
     let hiddenOrderedIDs = menuOrder.filter { !visibleIDSet.contains($0) }
 
     // 4. 重构并保存排序
-    menuOrder = Self.normalizedMenuOrder(
+    menuOrder = MenuSettings.normalizedMenuOrder(
       currentPreviewIds + hiddenOrderedIDs, customExtensions: customExtensions)
   }
 
@@ -1092,27 +1092,8 @@ final class BetterMenuSettingsModel: ObservableObject {
     betterMenuFileTypes.map(\.id)
   }
 
-  private static func normalizedMenuOrder(_ order: [String], customExtensions: [String]) -> [String]
-  {
-    let allIDs = defaultMenuOrder + customExtensions.map(BetterMenuShared.customMenuId(for:))
-    let allowedIDs = Set(allIDs)
-    let orderedKnownIDs = uniqueMenuIds(from: order.filter { allowedIDs.contains($0) })
-    let missingIDs = allIDs.filter { !orderedKnownIDs.contains($0) }
-    return orderedKnownIDs + missingIDs
-  }
-
-  private static func uniqueMenuIds(from ids: [String]) -> [String] {
-    var acceptedIDs: [String] = []
-    var acceptedSet: Set<String> = []
-    for id in ids where !acceptedSet.contains(id) {
-      acceptedIDs.append(id)
-      acceptedSet.insert(id)
-    }
-    return acceptedIDs
-  }
-
   private func reconcileMenuOrder() {
-    let normalized = Self.normalizedMenuOrder(menuOrder, customExtensions: customExtensions)
+    let normalized = MenuSettings.normalizedMenuOrder(menuOrder, customExtensions: customExtensions)
     if normalized != menuOrder {
       menuOrder = normalized
     }

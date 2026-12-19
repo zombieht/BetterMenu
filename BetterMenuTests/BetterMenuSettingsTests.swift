@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import XCTest
 
@@ -73,6 +74,93 @@ final class BetterMenuSettingsTests: XCTestCase {
     try model.restore(backup)
     XCTAssertTrue(model.enabledFileTypes.contains("json"))
     XCTAssertEqual(model.menuPreviewItems, preview)
+    XCTAssertTrue(model.settingsMatchDisk())
+  }
+
+  // 绕过当前版本的导出迁移，模拟旧版实际写入的 v1 包。
+  private func versionOnePackage(_ backup: SettingsBackup) throws -> Data {
+    let content = try PropertyListEncoder().encode(backup)
+    return try PropertyListSerialization.data(
+      fromPropertyList: [
+        "version": 1, "content": content, "checksum": Data(SHA256.hash(data: content)),
+      ], format: .binary, options: 0)
+  }
+
+  @MainActor
+  func testLegacyMenuOrderMigratesBeforePreviewAndRestore() throws {
+    let model = try makeModel()
+    model.enabledFileTypes = ["md", "json"]
+    XCTAssertTrue(model.addCustomExtension("js"))
+    try model.setTemplate(.text("hello"), for: "custom.js")
+    let source = try model.backup()
+    var settings = source.settings
+    settings.menuOrder = ["json", "custom.js", "txt", "xml", "md"]
+    let legacy = SettingsBackup(
+      settings: settings, displayMode: source.displayMode, templates: source.templates)
+    let retained = ["custom.js", "txt", "md"]
+    let expected = retained + betterMenuFileTypes.map(\.id).filter { !retained.contains($0) }
+    let decoded = try SettingsBackup.decode(versionOnePackage(legacy))
+    XCTAssertEqual(decoded.settings.menuOrder, expected)
+    XCTAssertEqual(decoded.settings.enabledFileTypes, settings.enabledFileTypes)
+    XCTAssertEqual(decoded.settings.enabledBuiltInCount, 1)
+    XCTAssertEqual(try SettingsBackup.decode(decoded.encoded()).settings, decoded.settings)
+
+    // 直接恢复也必须走迁移，不能依赖调用方预先解码。
+    try model.restore(legacy)
+    XCTAssertEqual(model.snapshot.settings.menuOrder, expected)
+    XCTAssertEqual(model.menuPreviewItems.map(\.id), ["custom.js", "md"])
+    XCTAssertEqual(try model.template(for: "custom.js"), .text("hello"))
+    XCTAssertTrue(model.settingsMatchDisk())
+    let rollback = try SettingsBackup.decode(Data(contentsOf: model.snapshot.rollbackURL))
+    XCTAssertEqual(rollback.settings.menuOrder, source.settings.menuOrder)
+  }
+
+  @MainActor
+  func testBackgroundRestoreAppendsNewBuiltInsWithoutEnablingThem() async throws {
+    let model = try makeModel()
+    model.enabledFileTypes = ["md"]
+    let source = try model.backup()
+    var settings = source.settings
+    settings.menuOrder = ["md"]
+    let old = SettingsBackup(
+      settings: settings, displayMode: source.displayMode, templates: [:])
+    let decoded = try SettingsBackup.decode(versionOnePackage(old))
+    model.enableAllFileTypes()
+    try await model.restoreInBackground(decoded)
+    XCTAssertEqual(model.snapshot.settings.menuOrder, decoded.settings.menuOrder)
+    XCTAssertEqual(model.enabledFileTypes, ["md"])
+    XCTAssertEqual(model.menuPreviewItems.map(\.id), ["md"])
+    XCTAssertTrue(model.settingsMatchDisk())
+    XCTAssertEqual(try SettingsBackup.decode(model.backup().encoded()).settings, decoded.settings)
+  }
+
+  @MainActor
+  func testMenuMigrationRejectsCorruptOrdersAndOrphanedTemplates() throws {
+    let model = try makeModel()
+    XCTAssertTrue(model.addCustomExtension("js"))
+    try model.setTemplate(.text("keep"), for: "md")
+    let original = model.snapshot
+    let source = try model.backup()
+    for order in [
+      ["md", "md", "custom.js"], ["json", "json", "custom.js"], ["custom.js", "custom.js"],
+      ["md"], ["custom.js", "custom.unknown"], ["custom.js", "../invalid"],
+    ] {
+      var settings = source.settings
+      settings.menuOrder = order
+      let invalid = SettingsBackup(
+        settings: settings, displayMode: source.displayMode, templates: source.templates)
+      let package = try versionOnePackage(invalid)
+      XCTAssertThrowsError(try SettingsBackup.decode(package), "\(order)")
+      XCTAssertThrowsError(try model.restore(invalid), "\(order)")
+    }
+    var settings = source.settings
+    settings.menuOrder.append("json")
+    let orphan = SettingsBackup(
+      settings: settings, displayMode: source.displayMode, templates: ["json": .text("lost")])
+    XCTAssertThrowsError(try model.restore(orphan))
+    XCTAssertEqual(model.snapshot, original)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: original.rollbackURL.path))
+    XCTAssertEqual(try model.template(for: "md"), .text("keep"))
     XCTAssertTrue(model.settingsMatchDisk())
   }
 
